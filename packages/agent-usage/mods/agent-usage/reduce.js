@@ -37,7 +37,8 @@
 
 import { pace, verdict, burn, evenAt, bends, usableMsBetween, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
-import { AGENT_IDS, usesOtherRules } from "./usage-agents.js";
+import { subscriptionReadings, copilotReadings, mergeAgy, codexFiveHour } from "./subscriptions.js";
+import { AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
 
 export const DAY_MS = 86_400_000;
 // Colored projects of a weekly limit: the rest are one band.
@@ -176,10 +177,11 @@ export function prepare(docs, now, rules = {}, prices = {}) {
   const top = [];
   const recent = new Map();
   const docker = {};
-  let claude = null, codex = null, copilot = null, older = null, firstClaude = null, firstDay = null, tz = null, blocked = false;
+  const limits = { claude: null, codex: null };
+  let older = null, firstClaude = null, firstDay = null, tz = null, blocked = false;
   let firstRecord = null;
   // Every model each agent ran, with its tokens and what the collectors judged it (any machine
-  // judging it other): for Power Tools Settings.
+  // judging it other): for Agent Usage settings.
   const models = new Map();
   // Copilot's unit: AI Credits when the newest reading says the plan is billed by tokens (`tb`)
   // and some machine's records carry them; else premium requests, the calls' multipliers, as
@@ -216,10 +218,14 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     if (machine === null) { older = doc.older ?? null; tz = doc.tz ?? null; }
     if (doc.took?.volumesBlocked) blocked = true;
     if (typeof doc.took?.docker === "string") docker[machine ?? ""] = doc.took.docker;
-    const lc = doc.limits?.claude, lx = doc.limits?.codex, lp = doc.limits?.copilot;
-    if (lc && (!claude || lc.at > claude.at)) claude = lc;
-    if (lx && (!codex || lx.at > codex.at)) codex = lx;
-    if (lp && (!copilot || lp.at > copilot.at)) copilot = lp;
+    for (const id of QUOTA_AGENT_IDS) {
+      const reading = doc.limits?.[id];
+      if (id === "agy" && reading) {
+        limits[id] = mergeAgy(limits[id], { ...reading, weekMachine: machine, shortMachine: machine }, now);
+      } else if (reading && (!limits[id] || reading.at > limits[id].at)) {
+        limits[id] = id === "copilot" ? { ...reading, cacheMachine: machine } : reading;
+      }
+    }
     for (const r of doc.rows) {
       const p = project(machine, r.project ?? "");
       const dm = day(r.d);
@@ -337,7 +343,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
   top.sort((a, b) => b.tok - a.tok);
   // blocked: OrbStack's volumes did not answer on some machine (collector v1).
   return {
-    now, rows, sessions, projects: Object.fromEntries(projects), claude, codex, ...(copilot ? { copilot } : {}), ...(credits ? { credits: true } : {}), older, firstClaude, firstRecord, firstDay, tz, blocked,
+    now, rows, sessions, projects: Object.fromEntries(projects), ...limits, ...(credits ? { credits: true } : {}), older, firstClaude, firstRecord, firstDay, tz, blocked,
     top, docker, hasRecent: docs.some(({ doc }) => Array.isArray(doc?.recent)),
     models: [...models.values()].sort((a, b) => (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : b.T - a.T || (a.model < b.model ? -1 : 1))),
     recent: [...recent.values()].sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.p < b.p ? -1 : a.p > b.p ? 1 : 0))
@@ -410,10 +416,11 @@ export function weekView(data, now, agent = "claude") {
   const month = agent === "copilot";
   const lim = data[agent];
   const week = month ? lim?.month : lim?.week;
+  const origin = agent === "agy" ? { shortAt: lim?.shortAt, weekMachine: lim?.weekMachine, shortMachine: lim?.shortMachine } : {};
   const SLOT = month ? DAY_MS : HOUR_MS;
   const len = month ? (week?.resets && week?.start && week.start < week.resets ? week.resets - week.start : 30 * DAY_MS) : WEEK_MS;
   const days = month ? MONTH_MAX_DAYS : undefined;
-  const more = month ? { month: true, ...(lim?.free && { free: lim.free }), entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true,
+  const more = month ? { month: true, cacheMachine: lim?.cacheMachine, cacheKey: lim?.cacheKey, ...(lim?.free && { free: lim.free }), entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true,
     credits: data.credits === true, tb: lim?.tb === true } : {};
   // A week cut short: the next window (the current one for the newest) started, its reset less a
   // week, over 3 hours before this one's reset: Codex's server moved the reset or ended it early.
@@ -421,20 +428,23 @@ export function weekView(data, now, agent = "claude") {
   // at the first use after the last one. Claude's resets are seven days apart: none is marked
   // unless one moves.
   const earlier = (Array.isArray(month ? lim?.months : lim?.weeks) ? (month ? lim.months : lim.weeks) : [])
-    .filter((w) => w && typeof w.peak === "number" && (!week?.resets || w.resets < week.resets - 3 * HOUR_MS))
+    .filter((w) => w && typeof w.peak === "number" && (!week?.resets || w.resets < week.resets - (agent === "agy" ? 0 : 3 * HOUR_MS)))
     .sort((a, b) => b.resets - a.resets)
     .map((w, i, all) => {
       const next = (i ? all[i - 1].resets : week?.resets ?? NaN) - WEEK_MS;
-      return { resets: w.resets, peak: w.peak, ...(!month && next < w.resets - 3 * HOUR_MS && { ended: next }) };
+      return { resets: w.resets, peak: w.peak, ...(!month && agent !== "agy" && next < w.resets - 3 * HOUR_MS && { ended: next }) };
     })
     .slice(0, month ? 12 : 6).reverse();
   // Without a reading the projects of the last seven days still get their colors.
   if (!week || week.pct == null || !week.resets || week.resets <= now) {
     const rows = windowRows(data, agent, now - (month ? len : WEEK_MS), now, month);
-    return { agent, none: true, stale: week?.resets && week.resets <= now ? week.resets : null, top: rank(rows, weigher(rows)).slice(0, TOP).map(([k]) => k), fiveHour: lim?.fiveHour ?? null, at: lim?.at ?? null, earlier,
+    return { agent, none: true, stale: week?.resets && week.resets <= now ? week.resets : null, top: rank(rows, weigher(rows)).slice(0, TOP).map(([k]) => k), fiveHour: lim?.fiveHour ?? null, at: lim?.at ?? null, ...origin, earlier,
       ...(month ? { ...more, pr: round2(rows.reduce((a, r) => a + (r.pr ?? 0), 0)), tok: rows.reduce((a, r) => a + r.T, 0) } : {}) };
   }
-  const end = week.resets, start = end - len, upto = Math.min(now, end);
+  const end = week.resets, upto = Math.min(now, end);
+  // A reply at the exact start (or within a producer's reset rounding)
+  // still carries a measured value. Keep the start point before that reply.
+  const start = lim.source ? Math.min(end - len, lim.at - 1) : end - len;
   const rows = windowRows(data, agent, start, upto, month);
   const wt = weigher(rows);
   const ranked = rank(rows, wt);
@@ -530,7 +540,7 @@ export function weekView(data, now, agent = "claude") {
     projection = bends(now, to, days).map((t) => [t, Math.min(100, week.pct + rate * usableMsBetween(now, t, days))]);
   }
   return {
-    agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null,
+    agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null, ...origin,
     samples, pace: p, verdict: v, burst: burn(week, lim.at, now), top, times, tops, even, projection,
     cost: round2(cost), tok, est: round2(est), earlier, points, pts: share.slice(0, POINTS_MOST), ptsRest,
     readings: pts.slice(1).map(([t, v]) => [t, v]),
@@ -848,3 +858,55 @@ export function modelName(id) {
   return id.split("-").map(cap).join(" ");
 }
 function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
+
+// A quota reported by another client has no reliable per-project split. Even
+// after linking, never charge it to the sessions we happen to have on disk.
+export function importedViews(data, quotas, prefs, now) {
+  if (!quotas.length) return {};
+  const native = { ...data };
+  if (data.codex) {
+    const short = codexFiveHour([data.codex.primary, data.codex.secondary], now);
+    if (short) native.codex = { ...data.codex, fiveHour: { ...short, windowMs: short.windowMinutes * 60_000 }, shortAt: short.at ?? data.codex.at };
+  }
+  const views = {};
+  // Keep hidden views so that showing a subscription requires no rescan.
+  for (const q of subscriptionReadings(native, quotas, { ...prefs, hidden: {} }, now, true)) {
+    if (!q.source) continue;
+    const build = r => {
+      const w = weekView({ rows: [], [q.id]: { ...r, weeks: q.weeks } }, now, q.id);
+      return { ...w, source: r.source, shortAt: r.shortAt, shortSource: r.shortSource };
+    };
+    const w = views[q.id] = build(q);
+    if (q.fallbacks) w.fallbacks = q.fallbacks.map(({ time, next }) => ({ time, view: build(next) }));
+  }
+  return views;
+}
+
+// Online balances are snapshots, never observations in the native cache's
+// usage history. Only a confirmed link can amend its displayed balances.
+export function onlineViews(cached, online, prefs, now) {
+  const views = {};
+  if (!online.length || !prefs.copilotOnline) return views;
+  const cache = cached && { ...cached, ...cached.month };
+  const at = time => copilotReadings(cache, online, { ...prefs, hidden: {} }, time);
+  function build(q) {
+    const month = q.pct == null ? null : { pct: q.pct, resets: q.resets, start: q.start };
+    const lim = { ...q, month, months: q.id === "copilot" ? cached?.cacheMonths ?? [] : [] };
+    const w = weekView({ rows: [], copilot: lim }, now, "copilot");
+    return { ...w, agent: q.id, source: q.source, tb: q.tb };
+  }
+  for (const q of at(now)) {
+    if (!q.source) continue;
+    const w = views[q.id] = build(q);
+    if (q.id !== "copilot") continue;
+    let current = q, time = now;
+    while (true) {
+      const resets = [current.resets, current.free?.chat?.resets, current.free?.completions?.resets];
+      time = Math.min(...resets.filter(t => t > time));
+      if (!Number.isFinite(time)) break;
+      current = at(time).find(r => r.id === "copilot");
+      (w.fallbacks ??= []).push({ time, view: build(current) });
+    }
+  }
+  return views;
+}
