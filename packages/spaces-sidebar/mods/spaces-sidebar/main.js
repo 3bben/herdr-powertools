@@ -30,7 +30,7 @@ import Menu, { naming, openMenu } from "./menu.js";
 import Naming from "./naming.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
-import { statsRow, currentStats, STATS_KEY } from "./stats-row.js";
+import { statsRow, statsSide, currentStats, STATS_KEY } from "./stats-row.js";
 
 const MOD = "spaces-sidebar";
 const machineOf = model.machineOf;
@@ -822,18 +822,22 @@ export default class Spaces extends View {
     // None in the rail, with the Machine stats switch off, or before a machine's first read
     // (so without the package, nothing shows).
     const showStats = !collapsed && (shared("powertools.features") ?? layoutOptions()).machine_stats !== false;
+    // Not an old sample (stats-row.js, currentStats).
+    const sample = m => (showStats ? currentStats(shared(STATS_KEY), m) : null);
     const statsFor = m => {
-      // Not an old sample (stats-row.js, currentStats).
-      const s = showStats ? currentStats(shared(STATS_KEY), m) : null;
-      return s ? [statsRow(s, t, { machine: m ?? null, id: m ?? "local", namesHidden: names.hidden() })] : [];
+      const s = sample(m);
+      return s ? [statsRow(s, t, { machine: m ?? null, id: m ?? "local", namesHidden: names.hidden(), mod: MOD })] : [];
     };
+    // A machine's power and temperature, at the right of its header line. Nothing when it tells neither.
+    const sideFor = m => statsSide(sample(m), t, { mod: MOD });
     if (!remote.length) {
       const all = this.section(top, t, collapsed);
       // With only this computer there is no machine header: the row brings a label of its own, drawn as one.
       const row = statsFor(null);
       const stats = row.length ? [h_flex().id("machine-local-stats-label").h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
         .child(svg("mods/workspace-chrome/monitor.svg").size(13).flex_none())
-        .child(div().flex_1().truncate().child("This computer")), ...row] : [];
+        .child(div().flex_1().truncate().child("This computer"))
+        .children([sideFor(null)].filter(Boolean)), ...row] : [];
       if (loading(null) && !all.length) return [...stats, loadingRow(null)];
       const at = all.findIndex(p => p.reveal);
       this.activeAt = at >= 0 ? at + stats.length : -1;
@@ -853,6 +857,8 @@ export default class Spaces extends View {
       const folded = this.folded.has(m);
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
+      // The same test as the stats row's, below: no figures beside a login note or a rebuilt machine.
+      const side = !collapsed && connected && !rebuilt && !login ? sideFor(m) : null;
       const head = h_flex().id(`machine-${m ?? "local"}`).on_mouse_down("right", () => this.menu("root", { machine: m })).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${shownM} needs a login: run ${shownLogin}. Click for Copy.` : m ? `${shownM} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
@@ -876,6 +882,7 @@ export default class Spaces extends View {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
+          .when(Boolean(side), el => el.child(side))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))

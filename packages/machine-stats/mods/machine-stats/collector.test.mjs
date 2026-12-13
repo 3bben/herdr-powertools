@@ -23,7 +23,7 @@ const STUBS = {
     export class View {}
     export const div = el, svg = el;`,
   "gpui-base": `const el = () => new Proxy(function () {}, { get: (_t, p) => (p === "then" ? undefined : () => el()) });
-    export const v_flex = el, h_flex = el, HoverCard = { new: el };`,
+    export const v_flex = el, h_flex = el, Popover = { new: el };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {

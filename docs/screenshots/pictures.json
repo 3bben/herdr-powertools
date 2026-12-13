@@ -84,7 +84,7 @@
     },
     "machine-stats": {
       "cards": [
-        {"src": "raw/machine-stats.png", "crop": [0, 275, 725, 445], "at": [477, 302]}
+        {"src": "raw/machine-stats.png", "crop": [0, 275, 725, 423], "at": [477, 313]}
       ]
     },
     "unread-agents": {

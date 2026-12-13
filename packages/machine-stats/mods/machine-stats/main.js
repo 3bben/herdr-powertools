@@ -27,9 +27,11 @@ import { v_flex, h_flex } from "gpui-base";
 import { machines, shared, setShared, theme, props, window, checking, layoutOptions } from "herdr";
 import { detect, read, extras, EXTRA_RETRY_MS } from "./collect.js";
 import { shownKey } from "./parse.js";
-import { statsRow, currentStats, STATS_KEY, HEARTBEAT_MS } from "./stats-row.js";
+import { statsRow, statsSide, currentStats, STATS_KEY, HEARTBEAT_MS } from "./stats-row.js";
 import * as alias from "./alias.js";
 
+// This mod's folder, where the row's icons are (stat-*.svg).
+const MOD = "machine-stats";
 const DEFAULT_SEC = 10;
 const MIN_SEC = 5;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
@@ -212,7 +214,8 @@ export default class MachineStats extends View {
       keys.map((k) => v_flex().flex_none()
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
-          .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer")))
-        .child(statsRow(currentStats(value, k), t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
+          .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer"))
+          .children([statsSide(currentStats(value, k), t, { mod: MOD, compact: !!p.compact })].filter(Boolean)))
+        .child(statsRow(currentStats(value, k), t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden, mod: MOD }))));
   }
 }

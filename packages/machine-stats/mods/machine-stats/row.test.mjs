@@ -5,25 +5,30 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
-// Every element records what it's given: .child, .children, a HoverCard's .trigger and .content.
+// Every element records what it's given: .child, .children, a Popover's .trigger and .content,
+// and its colors (.text_color, .bg) in `inks`.
 // .when(cond, fn) applies fn when cond holds; any other style call returns the element.
+// An icon reads as its name in brackets: svg("mods/x/stat-cpu.svg") is "[cpu]".
 const ELEMENT = `const el = () => {
-  const kids = [];
+  const kids = [], inks = {};
   const self = new Proxy(function () {}, { get: (_t, k) => {
     if (k === "then") return undefined;
     if (k === "kids") return kids;
+    if (k === "inks") return inks;
     return (...a) => {
       if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
       else if (k === "children") kids.push(...a[0]);
       else if (k === "when" && a[0]) a[1](self);
+      else if (k === "text_color" || k === "bg") inks[k] = a[0];
       return self;
     };
   } });
   return self;
-};`;
+};
+const pic = (path) => { const e = el(); e.kids.push("[" + String(path).split("/").pop().replace("stat-", "").replace(".svg", "") + "]"); return e; };`;
 const STUBS = {
-  "gpui-kit": `${ELEMENT} export const div = el, svg = el; export class View {}`,
-  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el, HoverCard = { new: el };`,
+  "gpui-kit": `${ELEMENT} export const div = el, svg = pic; export class View {}`,
+  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el, Popover = { new: el };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -32,7 +37,7 @@ export async function resolve(spec, ctx, next) {
 }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const { statsRow, currentStats, mountShown, labelShown, madeUp, STALE_MS } = await import("./stats-row.js");
+const { statsRow, statsSide, currentStats, mountShown, labelShown, madeUp, STALE_MS } = await import("./stats-row.js");
 const { parseSh, parseTypeperf, parseNvidia, windowsStats } = await import("./parse.js");
 const TYPEPERF_DRIVES = [
   '"(PDH-CSV 4.0)","\\\\W\\LogicalDisk(C:)\\% Free Space","\\\\W\\LogicalDisk(D:)\\% Free Space","\\\\W\\LogicalDisk(C:)\\Free Megabytes","\\\\W\\LogicalDisk(D:)\\Free Megabytes"',
@@ -40,13 +45,20 @@ const TYPEPERF_DRIVES = [
 ].join("\r\n");
 
 const texts = (node) => (node == null || node === false ? [] : typeof node === "string" ? [node] : node.kids.flatMap(texts));
-// The row itself: a HoverCard's trigger (its first child), not the card.
+// The row itself: a Popover's trigger (its first child), not the card.
 const rowTexts = (s) => texts(statsRow(s, {}).kids[0]);
+// A theme whose colors are their own names, to read which one an element took.
+const THEME = Object.fromEntries(["foreground", "muted", "dim", "border", "hover", "popover", "ansi4", "ansi5", "ansi13"].map((k) => [k, k]));
+// A row's columns as drawn: each figure's color and its bar's fill ("" for an empty bar).
+const columns = (s) => statsRow(s, THEME).kids[0].kids.map((col) => {
+  const [top, bar] = col.kids;
+  return { text: top.kids[1].kids[0], ink: top.kids[1].inks.text_color, fill: bar.kids[0]?.inks.bg ?? "" };
+});
 
 test("a cut read that kept the disk shows the disk, with dashes for CPU and RAM", () => {
   const s = parseSh('os=mac\nmacmon={"cpu_usage\ndisk=94\n');
   assert.equal(s.disk, 94);
-  assert.deepEqual(rowTexts(s), ["CPU", "–", "RAM", "–", "SSD", "94%"]);
+  assert.deepEqual(rowTexts(s), ["[cpu]", "–", "[ram]", "–", "[disk]", "94%"]);
 });
 
 test("no figures at all: reading stats…", () => {
@@ -54,9 +66,46 @@ test("no figures at all: reading stats…", () => {
   assert.deepEqual(texts(statsRow(null, {})), ["reading stats…"]);
 });
 
-test("no power reading: no power button, nothing in its place", () => {
+test("the row: an icon and a figure for CPU, RAM and the disk, and for the GPU when it is read", () => {
   const s = parseSh("os=linux\ncpu=10\nram=20\ndisk=30\n");
-  assert.deepEqual(rowTexts(s), ["CPU", "10%", "RAM", "20%", "SSD", "30%"]);
+  assert.deepEqual(rowTexts(s), ["[cpu]", "10%", "[ram]", "20%", "[disk]", "30%"]);
+  assert.deepEqual(rowTexts({ ...s, gpu: 5 }), ["[cpu]", "10%", "[gpu]", "5%", "[ram]", "20%", "[disk]", "30%"]);
+});
+
+test("with a GPU the row is two pairs, CPU with GPU and RAM with the disk; without, three columns in a line", () => {
+  const s = parseSh("os=linux\ncpu=10\nram=20\ndisk=30\n");
+  // Each pair is one child of the row, so a narrow sidebar wraps the second under the first.
+  assert.deepEqual(statsRow({ ...s, gpu: 5 }, {}).kids[0].kids.map(texts), [["[cpu]", "10%", "[gpu]", "5%"], ["[ram]", "20%", "[disk]", "30%"]]);
+  assert.deepEqual(statsRow(s, {}).kids[0].kids.map(texts), [["[cpu]", "10%"], ["[ram]", "20%"], ["[disk]", "30%"]]);
+});
+
+test("power and temperature are the header's, not the row's: nothing without a reading", () => {
+  const s = parseSh("os=linux\ncpu=10\nram=20\ndisk=30\n");
+  assert.equal(statsSide(s, {}), null);
+  assert.equal(statsSide(null, {}), null);
+  assert.deepEqual(texts(statsSide({ ...s, watts: 17.6, temp: 35.2 }, {})), ["[power]", "18W", "[temp]", "35°"]);
+  assert.deepEqual(texts(statsSide({ ...s, temp: 47 }, {})), ["[temp]", "47°"]);
+  assert.deepEqual(texts(statsSide({ ...s, watts: 104.6 }, {})), ["[power]", "105W"]);
+  // The row itself has neither.
+  assert.deepEqual(rowTexts({ ...s, watts: 17.6, temp: 35.2 }), ["[cpu]", "10%", "[ram]", "20%", "[disk]", "30%"]);
+});
+
+test("a figure is plain ink until it is high; the bar has the color, and both turn together", () => {
+  const s = (cpu, ram, disk) => ({ os: "linux", cpu, ram, disk });
+  // A load: blue bar, then both magenta from 70% and bright magenta from 85%, by the figure as drawn.
+  assert.deepEqual(columns(s(10, 69.4, 30)).slice(0, 2), [
+    { text: "10%", ink: "foreground", fill: "ansi4" }, { text: "69%", ink: "foreground", fill: "ansi4" }]);
+  assert.deepEqual(columns(s(69.5, 84.6, 30)).slice(0, 2), [
+    { text: "70%", ink: "ansi5", fill: "ansi5" }, { text: "85%", ink: "ansi13", fill: "ansi13" }]);
+  // A disk: a neutral bar, and no color before 85% (and the second one from 95%).
+  assert.deepEqual(columns(s(1, 1, 84))[2], { text: "84%", ink: "foreground", fill: "muted" });
+  assert.deepEqual(columns(s(1, 1, 85))[2], { text: "85%", ink: "ansi5", fill: "ansi5" });
+  assert.deepEqual(columns(s(1, 1, 95))[2], { text: "95%", ink: "ansi13", fill: "ansi13" });
+  // No figure: a dash and an empty bar. Nothing at all: no fill to draw.
+  assert.deepEqual(columns(s(null, 0, 50)).slice(0, 2), [
+    { text: "–", ink: "foreground", fill: "" }, { text: "0%", ink: "foreground", fill: "" }]);
+  // A failed read's last figures are dim, high or not.
+  assert.deepEqual(columns({ ...s(90, 10, 99), error: "timed out" }).map((c) => [c.ink, c.fill]), [["dim", "dim"], ["dim", "dim"], ["dim", "dim"]]);
 });
 
 test("currentStats: a sample with no stamp or an old one isn't current", () => {
@@ -74,7 +123,7 @@ const MADE = "[A-Z][A-Za-z]*(?: \\d+)?";
 // The parts of a path as drawn, to compare whole names with: "~/Lab/Tools" -> ["~", "Lab", "Tools"].
 const drawn = (shown) => shown.split("/").filter(Boolean);
 
-test("while names are hidden, the card titles a remote machine \"remote\" and draws no name of a mount", () => {
+test("while names are hidden, the card titles a remote machine \"Remote\" and draws no name of a mount", () => {
   const s = parseSh([
     "os=linux", "cpu=10", "ram=20", "disk=30",
     "vol=104857600|52428800|SSD|/",
@@ -87,7 +136,7 @@ test("while names are hidden, the card titles a remote machine \"remote\" and dr
   assert.ok(card(false).includes("/home/alice/Storage/blue"));
   assert.ok(card(false).includes("/mnt/client-name"));
   const hidden = card(true);
-  assert.ok(hidden.includes("remote") && !hidden.includes("qz-machine"));
+  assert.ok(hidden.includes("Remote") && !hidden.includes("qz-machine"));
   assert.ok(hidden.some((x) => new RegExp(`^~/${MADE}/${MADE}$`).test(x)), "the home mount");
   assert.ok(hidden.some((x) => new RegExp(`^/mnt/${MADE}$`).test(x)), "the /mnt mount");
   for (const name of ["alice", "Storage", "blue", "client-name"]) assert.ok(!hidden.some((x) => drawn(x).includes(name)), name);
