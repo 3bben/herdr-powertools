@@ -10,7 +10,7 @@ import { WEEK_MS, HOUR_MS } from "./pace.js";
 
 const source = name => new URL(name + ".js", import.meta.url);
 
-function setup(state = { "agent-usage.simpleMode": true, "agent-usage.codex": false }) {
+function setup(state = { "agent-usage.simpleMode": true, "agent-usage.codex": false }, codexOnline) {
   const { cx, settle } = events();
   const timers = new Set(), calls = [], closed = [], opened = [];
   cx.timer = { every(ms, callback) {
@@ -28,7 +28,7 @@ function setup(state = { "agent-usage.simpleMode": true, "agent-usage.codex": fa
     exec: async (cmd, args) => {
       calls.push([cmd, ...args.slice(1)]);
       const week = { pct: 13, resets: Date.now() + WEEK_MS };
-      return { code: 0, stdout: JSON.stringify({ limits: { claude: { at: Date.now(), week } } }) };
+      return { code: 0, stdout: JSON.stringify({ limits: { claude: { at: Date.now(), week }, codexOnline } }) };
     },
   };
   const { Glance } = functionsFrom(source("glance"), { ...host }, ["Glance"]);
@@ -100,6 +100,22 @@ test("sidebar and dialog share polls and switch ownership with the layout", asyn
   mounted.close();
   assert.equal(timers.size, 0);
   for (const call of calls) assert.equal(call[1], "--limits");
+});
+
+test("Simple mode shares one local Codex check and shows both CLI windows", async () => {
+  const at = Date.now();
+  const cli = { provider: "codex", source: "CLI", key: "login", at,
+    week: { pct: 21, resets: at + WEEK_MS }, fiveHour: { pct: 29, resets: at + HOUR_MS } };
+  const { open, cx, settle, calls } = setup({ "agent-usage.simpleMode": true, [registry.CODEX_QUOTA_NETWORK]: true }, cli);
+  const side = open({ role: "side" });
+  const dialog = open({ role: "limits", overlay: "small" });
+  await settle();
+  assert.deepEqual(calls, [["node", "--limits", "--codex-quota-network"]]);
+  const rows = dialog.render(cx).filter(row => row.agent === sources.quotaId(cli));
+  assert.deepEqual(rows.map(row => row.pct), [21, 29]);
+  assert.equal(side.glance.shown.filter(row => row.agent === sources.quotaId(cli)).length, 1);
+  dialog.close();
+  side.close();
 });
 
 test("switching back closes only the old dialog and leaves no refresh owner behind", async () => {
