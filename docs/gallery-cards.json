@@ -6,7 +6,7 @@
     "caption": "Manage agents, edit files, and review Git changes in one workspace.",
     "shots": [
       {"picture": "usage", "crop": [73, 71, 1533, 706], "at": [588, 150], "width": 676},
-      {"picture": "spaces-sidebar", "crop": [81, 186, 722, 588], "at": [570, 414], "width": 356},
+      {"picture": "spaces-sidebar", "crop": [81, 116, 722, 588], "at": [570, 414], "width": 356},
       {"picture": "git-panel", "crop": [121, 71, 686, 615], "at": [920, 466], "width": 344}
     ]
   },
@@ -20,14 +20,14 @@
   "spaces-sidebar": {
     "caption": "Group spaces, see agent activity and open project services.",
     "shots": [
-      {"crop": [81, 186, 722, 677], "at": [600, 122], "width": 555},
-      {"crop": [876, 341, 722, 367], "at": [811, 478], "width": 449}
+      {"crop": [81, 116, 722, 677], "at": [600, 122], "width": 555},
+      {"crop": [876, 266, 722, 367], "at": [811, 478], "width": 449}
     ]
   },
   "machine-stats": {
     "caption": "See CPU, GPU, RAM, disk, power and temperature of every machine.",
     "shots": [
-      {"crop": [477, 313, 725, 423], "at": [600, 225], "width": 600}
+      {"crop": [477, 338, 725, 373], "at": [600, 246], "width": 600}
     ]
   },
   "mark-agents-unread": {

@@ -162,9 +162,15 @@ s_git() {
   h overlay.close --id "$(py -c 'import json, sys; print(json.load(open(sys.argv[1]))["stage.last"])' "$A/shared.json")"
 }
 
+# The usage widget sits above the sidebar's lists, and the crop boxes of the lists start under it.
+# It is 84 px tall with its three rows, but its block grows to that only after the widget's own
+# poll: a step run just after scene.sh would find it at 62 px, and its last row ("tight: heading
+# for …") would be the top of every card. 84 px is the height the widget gives itself, so it keeps it.
+widget_grown() { h layout.resize '{"id":"usage-side","px":84}'; }
+
 # The sidebar, close: the folders open and folded, the agents before and after one is marked unread.
 s_sidebar() {
-  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5
+  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5; widget_grown
   req "$(folders_json)" 3
   h layout.hide '{"id":"agents"}'; nap 1.5; draw 4; shot side-spaces
   h spaces-sidebar.fold-all; nap 1; draw 4; shot side-folded
@@ -180,7 +186,7 @@ s_sidebar() {
 # Machine stats: the row under "This computer". The figures are the macmon stub's (build.sh); the
 # collector reads them every 10 s, since the sandbox's mods read with the window minimized.
 s_stats() {
-  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5
+  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5; widget_grown
   req "$(folders_json)" 3
   h layout.hide '{"id":"agents"}'
   # Folding every folder makes the list short enough to bring its scroll back to the top, where the
