@@ -4,14 +4,14 @@
 //
 // Props:
 //   headless: true   collect only, draw nothing (a 0 px block in a layout whose sidebar draws them)
-//   interval: s      seconds between reads when the layout has no "stats_interval" option (default 10, at least 5)
+//   interval: s      seconds between reads when there is no saved Stats refresh choice (default 10, at least 5)
 //   compact: true    smaller type in the standalone panel
 //
 // Without `headless` it draws its own panel (machine name + row each), for any layout.
 //
 // What it costs, and what keeps it small:
 // - One copy collects, whichever started first (module scope is shared by every copy of the mod).
-// - Nothing runs while the layout's "machine_stats" switch is off, or while Herdr isn't the active window.
+// - Nothing runs while the Machine stats switch is off, or while Herdr isn't the active window.
 // - Each machine has its own schedule: a slow or unreachable one holds no other row back, and one
 //   that keeps failing is asked less often (doubling, up to 5 minutes).
 // - A machine's OS is decided once per enabled period; then it's asked with that OS's commands only (collect.js).
@@ -76,11 +76,11 @@ export default class MachineStats extends View {
   }
 
   on() {
-    return layoutOptions()?.machine_stats !== false;
+    return (shared("powertools.features") ?? layoutOptions()).machine_stats !== false;
   }
 
   intervalMs() {
-    const sec = Number(layoutOptions()?.stats_interval) || this.propSec || DEFAULT_SEC;
+    const sec = Number((shared("powertools.features") ?? layoutOptions()).stats_interval) || this.propSec || DEFAULT_SEC;
     return Math.max(MIN_SEC, sec) * 1000;
   }
 
@@ -165,7 +165,7 @@ export default class MachineStats extends View {
   }
 
   render(cx) {
-    // Reading the option here makes Herdr redraw the retained copy on re-enable.
+    // Reading the preference here makes Herdr redraw the retained copy on re-enable.
     const on = this.on();
     if (!checking() && on !== Boolean(this.timer)) cx.spawn(async cx => {
       await cx.sleep(0);

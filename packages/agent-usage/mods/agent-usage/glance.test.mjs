@@ -309,9 +309,9 @@ test("an older dashboard result leaves the next Agy poll due five minutes after 
   assert.equal(checks, 2);
 });
 
-test("the layout switch stops even independent polls and a hidden timer, then restarts once", async () => {
-  const options = { agent_usage: false }, state = {}, timers = new Set();
-  const { mod, cx, settle } = widget(state, { layoutOptions: () => options });
+test("the feature switch stops even independent polls and a hidden timer, then restarts once", async () => {
+  const options = { agent_usage: false }, state = { "powertools.features": options }, timers = new Set();
+  const { mod, cx, settle } = widget(state);
   cx.timer = { every(_ms, fn) { timers.add(fn); return { cancel: () => timers.delete(fn) }; } };
   let release, polls = 0, fallbacks = 0;
   mod.readLimits = () => { polls++; return new Promise(resolve => { release = resolve; }); };
@@ -343,7 +343,7 @@ test("the layout switch stops even independent polls and a hidden timer, then re
 
 test("an old manual poll cannot end the new refresh after switching off and back on", async () => {
   const options = {};
-  const { mod, cx } = widget({}, { layoutOptions: () => options });
+  const { mod, cx } = widget({ "powertools.features": options });
   const pending = [];
   mod.readLimits = () => new Promise(resolve => pending.push(resolve));
   mod.readClaude = mod.readCodex = async () => null;

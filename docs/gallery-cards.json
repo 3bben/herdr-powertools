@@ -64,7 +64,7 @@
     ]
   },
   "powertools-settings": {
-    "caption": "Set up external apps, Quick Actions and Agent Usage.",
+    "caption": "Choose features, external apps and usage settings.",
     "shots": [
       {"crop": [180, 60, 1318, 600], "at": [578, 193], "width": 786}
     ]

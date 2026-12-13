@@ -10,10 +10,17 @@
 // The menu is a short-lived copy of this mod, gone before `ddev start` could answer. So it leaves a
 // request in shared state (as open.js does), and the sidebar takes it and runs it.
 
-import { layoutOptions, exec, shared, setShared } from "herdr";
+import { layout, layoutOptions, exec, shared, setShared } from "herdr";
 import { sh } from "./sh.js";
 
-export const enabled = () => layoutOptions().container_discovery !== false;
+export function enabled() {
+  const prefs = shared("powertools.features");
+  if (prefs) return prefs.container_discovery !== false;
+  // Wait for the first import before scanning. Standalone sidebars have no
+  // status block to do that import and keep their original defaults.
+  const managed = node => node?.content?.props?.manageFeatures || node?.children?.some(managed);
+  return !managed(layout()) && layoutOptions().container_discovery !== false;
+}
 const KEY = "spaces-sidebar.stack";
 const FRESH = 10000;
 // How deep under the project folder a stack is looked for: its compose file or `.ddev` folder at

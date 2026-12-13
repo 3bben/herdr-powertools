@@ -25,7 +25,7 @@ Using another app? It can [write a local quota file](#add-a-local-quota-source) 
 
 ## Settings
 
-To stop all checks from this layout, turn off **Agent Usage** in **Settings → Look**. The widget disappears and the dashboard closes. Shortcuts and the command palette cannot restart collection. This includes local quota files, online checks and remote scans. A command already running can finish. Your history and preferences stay saved. Helpers you configured separately in Claude Code or Pi still run there.
+To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power Tools Settings](powertools-settings.md) → Features**. The widget disappears and the dashboard closes. Shortcuts and the command palette cannot restart collection. This includes local quota files, online checks and remote scans. A command already running can finish. Your history and preferences stay saved. Helpers you configured separately in Claude Code or Pi still run there.
 
 Click **Settings** on the dashboard or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, the dashboard opens the same three tabs in a standalone dialog. The steps below work in either dialog.
 

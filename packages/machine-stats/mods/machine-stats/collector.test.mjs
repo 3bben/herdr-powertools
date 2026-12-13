@@ -192,7 +192,7 @@ test("off has no timer, stops a hidden copy and rejects old results after re-ena
     if (args[1] === UNAME) return ok("Linux\n");
     if (first) { first = false; return pending.promise; }
     return ok(LINUX);
-  }, [], {}, options);
+  }, [], { "powertools.features": options });
   try {
     assert.equal(c.timers.size, 0);
     assert.equal(c.calls.length, 0);
@@ -216,5 +216,17 @@ test("off has no timer, stops a hidden copy and rejects old results after re-ena
     c.tick();
     assert.equal(c.h.shared[STATS_KEY], undefined);
     assert.equal(c.timers.size, 0);
+  } finally { await c.stop(); }
+});
+
+test("Stats refresh reads the shared interval, falling back to ten seconds", async () => {
+  const prefs = { machine_stats: false };
+  const c = await start(() => assert.fail("off"), [], { "powertools.features": prefs });
+  try {
+    assert.equal(c.view.intervalMs(), 10000);
+    for (const seconds of [10, 30, 60]) {
+      prefs.stats_interval = String(seconds);
+      assert.equal(c.view.intervalMs(), seconds * 1000);
+    }
   } finally { await c.stop(); }
 });

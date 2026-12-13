@@ -1,14 +1,15 @@
 # Power Tools Settings
 
-Configure project menu apps, Quick Actions and tab labels in one dialog. When Agent Usage is installed, manage its subscriptions, collection and model prices here too.
+Turn features on and off and configure project menu apps, Quick Actions and tab labels in one dialog. When Agent Usage is installed, manage its subscriptions, collection and model prices here too.
 
 ![Power Tools Settings](preview.png)
 
 ## What you see
 
-Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Use a 190 px section list on the left, narrowing to 148 px below 700 px. Scroll the right page independently. Group settings in rounded cards with short headings, muted descriptions and controls that wrap when narrow.
+Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Keep the title on one line. Use a 212 px section list on the left, narrowing to 174 px below 700 px. Scroll the right page independently. Group settings in rounded cards with short headings, muted descriptions and controls that wrap when narrow.
 
 - **External Apps** lists enabled launchers in menu order, switches and reorder arrows. Its File Explorer field lists extensions to open with the system default app on double-click.
+- **Features** controls Agent Usage, Machine stats, Docker and DDEV in Spaces and Spotify Mini in shared `powertools.features`. Offer 10, 30 and 60 seconds for Stats refresh while Machine stats is enabled. Show unavailable packages and platform requirements in place of their switches.
 - **Quick Actions** shows the script directory and background timeout in minutes.
 - **Agent Usage** keeps Subscriptions, Collection and Models visible above the scrolling page. Show the section only when the mod is installed.
 - **Tab Bar** controls toolbar labels.

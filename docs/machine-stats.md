@@ -27,7 +27,7 @@ Linux reads the CPU's power from its energy counter, `/sys/class/powercap/intel-
 
 ## When it reads
 
-Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **Settings → Look**, among the Power Tools layout's options, makes it 30 or 60 seconds. Turn **Machine stats** off there to remove the rows and stop the timer and all local and remote checks. Power Tools discards any readings still on the way. Turning it back on starts fresh.
+Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **[Power Tools Settings](powertools-settings.md) → Features** makes it 30 or 60 seconds. Turn **Machine stats** off there to remove the rows and stop the timer and all local and remote checks. Power Tools discards any readings still on the way. Turning it back on starts fresh.
 
 Each machine is read on its own, so a slow one holds no other row back. A read that brought only some of CPU, RAM and disk shows `–` for the rest. A connected machine whose read fails keeps its last figures, dimmed, and is asked less often until it answers again (up to every 5 minutes). A machine that isn't connected has no row: its header already says so (asleep, for one). Hide Names applies: a failed read's message, which can name the machine, isn't shown.
 
@@ -41,6 +41,6 @@ Each machine is read on its own, so a slow one holds no other row back. A read t
 
 ## In your own layout
 
-Give the collector a block, 0 px tall, anywhere that is always in the layout: `{ "mod": "machine-stats", "props": { "headless": true } }`. `spaces-sidebar` then draws the rows. In a layout without `spaces-sidebar`, give the block a real size and leave out `headless`: it draws every machine itself. Its `interval` prop sets the seconds between reads when the layout has no **Stats refresh** option.
+Give the collector a block, 0 px tall, anywhere that is always in the layout: `{ "mod": "machine-stats", "props": { "headless": true } }`. `spaces-sidebar` then draws the rows. In a layout without `spaces-sidebar`, give the block a real size and leave out `headless`: it draws every machine itself. Its `interval` prop sets the seconds between reads when you have no saved **Stats refresh** choice.
 
 [Back to the tour](../README.md#machine-stats)

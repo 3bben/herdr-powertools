@@ -12,9 +12,9 @@ A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column sta
 
 ## How it behaves
 
-While `layoutOptions().machine_stats` is false, cancel the timer, clear shared readings and discard pending results. Restart on the next enabled draw.
+While `shared("powertools.features")?.machine_stats` is false, cancel the timer, clear shared readings and discard pending results. Restart on the next enabled draw.
 
-The figures come every 10 s by default, and only while Herdr is the active window. Settings > Look has two options of the Power Tools layout: **Machine stats** (on by default) and **Stats refresh** (10, 30 or 60 s). Turned off, the row goes and nothing is read. Each machine is read on its own: a slow machine holds no other row back, and a connected machine whose read keeps failing is asked less often, doubling up to 5 minutes, with its last figures dimmed. A machine that isn't connected has no row, since its header already shows its state. The rail draws no row.
+The figures come every 10 s by default, and only while Herdr is the active window. Power Tools Settings → Features offers **Machine stats** (on by default) and **Stats refresh** (10, 30 or 60 s). Turned off, the row goes and nothing is read. Each machine is read on its own: a slow machine holds no other row back, and a connected machine whose read keeps failing is asked less often, doubling up to 5 minutes, with its last figures dimmed. A machine that isn't connected has no row, since its header already shows its state. The rail draws no row.
 
 ## Built from
 
@@ -22,7 +22,7 @@ A collector, the mod `machine-stats` in a 0 px block of the sidebar column with 
 
 ## Watch out
 
-Every `setShared` redraws every mod: compare what is drawn, rounded, before writing. Shell arithmetic on a value read from a file ends the script when the file is empty, losing every figure after it: do numbers in `awk`. `top -l 2` costs about 0.9 s of CPU on a Mac and PowerShell about 0.75 s on Windows, whose own start then shows in the load and power it reads; `iostat` and `typeperf` don't. The package asks for no admin rights anywhere: Linux CPU power is read only when the counter is already readable. Windows counters are asked by their English names, and typeperf leaves out a counter it doesn't know: on a Windows in another language those figures stay empty. CPU+GPU power is not the wall's: the board, RAM, drives, fans and the power supply's loss come on top. The layout's switch hides the collector's block with `set`, so the layout loads without this package.
+Every `setShared` redraws every mod: compare what is drawn, rounded, before writing. Shell arithmetic on a value read from a file ends the script when the file is empty, losing every figure after it: do numbers in `awk`. `top -l 2` costs about 0.9 s of CPU on a Mac and PowerShell about 0.75 s on Windows, whose own start then shows in the load and power it reads; `iostat` and `typeperf` don't. The package asks for no admin rights anywhere: Linux CPU power is read only when the counter is already readable. Windows counters are asked by their English names, and typeperf leaves out a counter it doesn't know: on a Windows in another language those figures stay empty. CPU+GPU power is not the wall's: the board, RAM, drives, fans and the power supply's loss come on top. The layout starts the block hidden so the package is optional. Its status row shows the block when enabled.
 
 ## Done when
 

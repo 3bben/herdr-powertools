@@ -8,7 +8,7 @@ import { coverAsset, hasStatus, statusWidth } from "./display.js";
 import { likedSongMenu, panel, statusBar } from "./views.js";
 
 const MOD = "spotify-mini";
-const enabled = () => layoutOptions().spotify_mini !== false;
+const enabled = () => (shared("powertools.features") ?? layoutOptions()).spotify_mini !== false;
 const directory = () => appHome() + "/data/" + MOD;
 const pinFile = () => directory() + "/playlists.json";
 const message = e => String(e?.message ?? e);
@@ -393,7 +393,7 @@ export default class SpotifyMini extends View {
         cx.spawn(async cx => {
           await cx.sleep(0);
           this.closePanel();
-          if (this.disabled) notify({ title: "Spotify Mini is off", body: "Turn it on in Settings → Look." });
+          if (this.disabled) notify({ title: "Spotify Mini is off", body: "Turn it on in Power Tools Settings → Features." });
         });
       }
       return div().size_0();

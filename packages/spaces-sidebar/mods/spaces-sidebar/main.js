@@ -819,9 +819,9 @@ export default class Spaces extends View {
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     // Machine stats: a row under each machine header, from what the machine-stats package publishes.
-    // None in the rail, with the layout's "machine_stats" switch off, or before a machine's first read
+    // None in the rail, with the Machine stats switch off, or before a machine's first read
     // (so without the package, nothing shows).
-    const showStats = !collapsed && layoutOptions().machine_stats !== false;
+    const showStats = !collapsed && (shared("powertools.features") ?? layoutOptions()).machine_stats !== false;
     const statsFor = m => {
       // Not an old sample (stats-row.js, currentStats).
       const s = showStats ? currentStats(shared(STATS_KEY), m) : null;

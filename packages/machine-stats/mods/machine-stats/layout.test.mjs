@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
 
-test("the Power Tools layout loads without this package: the switch can hide its block", () => {
+test("the Power Tools layout loads without this package", () => {
   // Herdr asks for the mod of every block unless the block is hidden in the file or the `set`
   // of some option hides it or a node above it (Spotify Mini's notes, issue #19).
   const hideable = new Set(Object.values(layout.options ?? {}).flatMap(option => Object.values(option.set ?? {}))
@@ -21,7 +21,7 @@ test("the Power Tools layout loads without this package: the switch can hide its
   assert.deepEqual(required, []);
   // The mod is named nowhere but in that block.
   assert.equal(JSON.stringify(layout).split('"mod":"machine-stats"').length - 1, blocks.length);
-  assert.deepEqual(layout.options.machine_stats.set, { off: { "machine-stats": { hidden: true } } });
+  assert.equal(layout.options.machine_stats, undefined);
 });
 
 test("the collector block takes no room and draws nothing", () => {
@@ -31,12 +31,7 @@ test("the collector block takes no room and draws nothing", () => {
   assert.equal(block.content.props.headless, true);
 });
 
-test("the options: on by default, every 10 s by default, nothing faster", () => {
-  assert.equal(layout.options.machine_stats.kind, "switch");
-  assert.equal(layout.options.machine_stats.default, true);
-  const every = layout.options.stats_interval;
-  assert.equal(every.kind, "choice");
-  assert.equal(every.default, "10");
-  assert.ok(every.choices.every(c => Number(c.value) >= 10), "no choice under 10 s");
-  assert.ok(every.choices.some(c => c.value === every.default));
+test("only appearance and UI options remain under Look", () => {
+  assert.deepEqual(Object.keys(layout.options), ["pane_gaps", "sidebar_button", "space_marks", "helpers"]);
+  assert.ok(layout.options.pane_gaps.set, "Herdr checks optional dependencies only with an option set");
 });

@@ -170,3 +170,40 @@ test("double-click extensions can be applied, corrected and cleared", () => {
   assert.deepEqual(state.get(key), []);
   assert.equal(mod.extensionsError, "");
 });
+
+test("Features switches share choices across layouts and keep the interval through off/on", () => {
+  const state = {}, controls = new Map();
+  const el = { w_full: () => el, child: () => el, gap: () => el, text_size: () => el, text_color: () => el };
+  const mod = view(new URL("./main.js", import.meta.url), {
+    shared: key => state[key], setShared: (key, value) => { state[key] = value; },
+    layoutOptions: () => ({}), div: () => el, v_flex: () => el, card() {}, caption() {}, heading() {}, row() {},
+    toggle: (_t, id, label, on, click) => controls.set(id, { on, click }),
+    segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
+  });
+  const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery"];
+  mod.available = Object.fromEntries(keys.map(k => [k, true]));
+  mod.platform = "macos";
+  mod.features({});
+  const refresh = controls.get("stats-refresh");
+  assert.deepEqual(Array.from(refresh.choices, c => c[0]), ["10", "30", "60"]);
+  assert.equal(refresh.value, "10");
+  refresh.click("30");
+  for (const k of keys) {
+    const control = controls.get("feature-" + k);
+    assert.ok(control.on);
+    control.click();
+  }
+  controls.clear();
+  mod.features({});
+  assert.equal(controls.has("stats-refresh"), false);
+  for (const k of keys) assert.equal(controls.get("feature-" + k).on, false);
+  controls.get("feature-machine_stats").click();
+  controls.clear();
+  mod.platform = "windows";
+  mod.available.agent_usage = false;
+  mod.features({});
+  assert.equal(controls.has("feature-spotify_mini"), false);
+  assert.equal(controls.has("feature-agent_usage"), false);
+  assert.equal(controls.get("stats-refresh").value, "30");
+  assert.equal(state["powertools.features"].container_discovery, false);
+});

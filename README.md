@@ -29,7 +29,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [File Editor](docs/file-editor.md) | Edit and preview files in a pane, also from a path Cmd-clicked in a terminal | `file-editor`, `editor-links` |
 | [Project Search](docs/project-search.md) | Search and replace in every file of the project | `project-search` |
 | [Back and Forward](docs/back-forward.md) | Return to the tab and pane you left | `back-and-forward` |
-| [Power Tools Settings](docs/powertools-settings.md) | Configure external apps, Quick Actions, Agent Usage and tab labels | `powertools-settings` |
+| [Power Tools Settings](docs/powertools-settings.md) | Enable features and configure external apps, Quick Actions, Agent Usage and tab labels | `powertools-settings` |
 | [Quick Actions](docs/quick-actions.md) | Run saved commands for the current project | `quick-actions` |
 | [Spotify Mini](docs/spotify-mini.md) | Control the Mac's Spotify player, open a song to save it and open pinned playlists | `spotify-mini` |
 | [Go to File](docs/go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
@@ -38,7 +38,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 
 The `herdr-powertools` layout puts Editor, Files, Search and Git together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](docs/screenshots/README.md).
 
-In **Settings → Look**, the Power Tools layout has separate switches for **Spotify Mini**, **Machine stats**, **Agent Usage** and **Docker and DDEV in Spaces**. All four start on. Switching one off stops its background work and disables its controls. An already running command can finish. Herdr keeps your choices for this layout.
+Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine stats, Agent Usage or Docker and DDEV in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** keeps pane gaps, the sidebar button, space marks and helper display.
 
 ## The tour
 
@@ -257,6 +257,8 @@ The feature recipes explain where to place the mods and which companion tools th
 
 Open **Packages** and choose **Update all** to update installed mods and layouts. Newly added tools and future shortcut changes are handled separately. To see daily update status, add a layout block with `{"mod":"pkg","props":{"bar":true}}`.
 
+Update the layout, Hide Names, Power Tools Settings and the features you use together. The status bar in Hide Names shows installed features using the new shared preferences. The first updated Power Tools layout you open imports its previous feature choices.
+
 If you use both Agent Usage and Power Tools Settings, update both packages for the integrated [Agent Usage settings](docs/usage.md#settings). Agent Usage also works on its own. Your history, saved preferences and working Claude statusline carry over.
 
 ### Dependencies and layout placement
@@ -268,7 +270,7 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
-- `spotify-mini` works on macOS only. The layout does without it: leave the package out and the status row has nothing in its place, with the layout's **Spotify Mini** switch in Settings → Look off. I tried that on a Mac without the package, not on Windows or Linux. On a Mac the same switch also disables the player and its shortcuts.
+- `spotify-mini` works on macOS only. Without it, the layout leaves its space free.
 - The Hide Names package provides the toggle. Agent Usage, Power Tools Settings and other participating mods [disguise names](docs/hide-names.md) when it’s on.
 
 To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.

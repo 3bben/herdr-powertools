@@ -1,7 +1,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, TextareaState } from "gpui-base";
-import { appHome, checking, closeOverlay, pickFolder, props, readTextFile, settings, shared, setShared, theme, window, writeTextFile } from "herdr";
+import { layoutOptions, appHome, checking, closeOverlay, pickFolder, props, readTextFile, settings, shared, setShared, theme, window, writeTextFile } from "herdr";
 import * as apps from "./apps.js";
+import { segmented } from "./settings-ui.js";
 import UsageSettings from "./settings.js";
 import { button, caption, card, heading, icon, input, row, toggle } from "./ui.js";
 
@@ -15,7 +16,10 @@ const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
 // Whether tabs-names labels its Editor, Files, Search and Git buttons: off unless true.
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
-const sections = { apps: ["External Apps", "layers"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"], tabs: ["Tab Bar", "square"] };
+const FEATURES = "powertools.features";
+const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
+const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
+const sections = { apps: ["External Apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"], tabs: ["Tab Bar", "square"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
 const message = err => String(err?.message ?? err);
 const effectiveTimeout = () => Number(shared(TIMEOUT)) > 0 ? Number(shared(TIMEOUT)) : 30;
@@ -233,15 +237,52 @@ export default class PowerToolsSettings extends View {
   // The old package can still configure collection and prices while it is
   // being upgraded. Only offer setup commands for helpers actually installed.
   findUsage(cx) {
-    const dir = `${appHome()}/mods/agent-usage`;
-    const present = file => readTextFile(`${dir}/${file}`).then(text => text != null, () => false);
+    const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi] = await Promise.all([present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js")]);
+      const [installed, claude, pi, spotify, stats, spaces] = await Promise.all([
+        present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
+        present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"),
+      ]);
+      this.available = { agent_usage: installed, spotify_mini: spotify, machine_stats: stats, container_discovery: spaces };
       this.hasUsage = installed;
       this.usage.helpers = { claude, pi };
       if (!installed && this.section === "usage") this.section = "apps";
       cx.notify();
     });
+  }
+
+  setFeature(key, value) {
+    // Merge with the current choices in case two settings dialogs are open.
+    setShared(FEATURES, { ...shared(FEATURES), [key]: value });
+  }
+
+  features(t) {
+    const prefs = featurePrefs();
+    const feature = (key, title, detail) => {
+      const supported = key !== "spotify_mini" || this.platform === "macos";
+      const available = this.available?.[key];
+      if (!supported || !available) {
+        const why = !supported ? "Requires macOS" : available == null ? "Checking…" : "Not installed";
+        return row(t, title, detail, div().text_size(12).text_color(t.dim).child(why));
+      }
+      const on = prefs[key] !== false;
+      return row(t, title, detail, toggle(t, "feature-" + key, title, on, () => this.setFeature(key, !on)));
+    };
+    const seconds = intervals.some(([value]) => value === prefs.stats_interval) ? prefs.stats_interval : "10";
+    const stats = [feature("machine_stats", "Machine stats", "Show resource use for each connected machine in the sidebar.")];
+    if (this.available?.machine_stats && prefs.machine_stats !== false) {
+      stats.push(row(t, "Stats refresh", "How often to read stats while Herdr is active.",
+        segmented(t, "stats-refresh", intervals, seconds, value => this.setFeature("stats_interval", value))));
+    }
+    return v_flex().w_full().gap(22)
+      .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
+        feature("agent_usage", "Agent Usage", "Show the widget and dashboard and check usage limits."),
+        ...stats,
+        feature("container_discovery", "Docker and DDEV in Spaces", "Find and control containers. Agent Usage has its own devcontainer setting."),
+      ])))
+      .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
+        feature("spotify_mini", "Spotify Mini", "Show playback controls and enable the player and its shortcuts."),
+      ])).child(caption(t, "Turning a feature off stops its background work across layouts. Commands already running can finish.")));
   }
 
   // The tab bar's toolbar: names beside its buttons, or icons only (tabs-names reads the key on its next draw).
@@ -260,7 +301,7 @@ export default class PowerToolsSettings extends View {
     const zoom = settings()?.zoom || 1;
     const compact = viewport.width / zoom < 700;
     const nav = v_flex().min_h_full().p(10).gap(2)
-      .child(div().px(10).pt(6).pb(12).text_size(16).font_semibold().text_color(t.foreground).child("Power Tools Settings"));
+      .child(div().px(compact ? 2 : 10).pt(6).pb(12).whitespace_nowrap().text_size(compact ? 14 : 16).font_semibold().text_color(t.foreground).child("Power Tools Settings"));
     for (const [id, [label, glyph]] of Object.entries(sections)) {
       if (id === "usage" && !this.hasUsage) continue;
       const on = id === this.section;
@@ -280,7 +321,8 @@ export default class PowerToolsSettings extends View {
       .child(button(t, "close-settings", "Close settings", () => closeOverlay(this.overlay), "x"));
     const body = v_flex().px(compact ? 14 : 28).py(compact ? 16 : 22).gap(18);
     if (!usage) body.child(header);
-    if (this.section === "quick") body.child(this.quick(t));
+    if (this.section === "features") body.child(this.features(t));
+    else if (this.section === "quick") body.child(this.quick(t));
     else if (usage) body.child(this.usage.content(t, cx));
     else if (this.section === "tabs") body.child(this.tabBar(t));
     else {
@@ -296,7 +338,7 @@ export default class PowerToolsSettings extends View {
         cx.stop_propagation();
         if (!usage || !this.usage.back(cx)) closeOverlay(this.overlay);
       })
-      .child(div().id("nav").flex_none().w(compact ? 148 : 190).h_full().min_h(0).border_r(1).border_color(t.border)
+      .child(div().id("nav").flex_none().w(compact ? 174 : 212).h_full().min_h(0).border_r(1).border_color(t.border)
         .overflow_y_scrollbar().child(nav))
       .child(v_flex().flex_1().min_w(0).h_full().min_h(0)
         .when(usage, el => el.child(v_flex().flex_none().px(compact ? 14 : 28).pt(compact ? 16 : 22).gap(12)

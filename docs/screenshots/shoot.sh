@@ -263,6 +263,9 @@ s_settings() {
   h layout.show '{"id":"sidebar"}'
   h mod.open '{"name":"powertools-settings"}'; draw 3; shot settings-apps
   h overlay.close
+  req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"features"}}}]' 3
+  shot settings-features
+  h overlay.close
   req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"quick"}}}]' 3
   shot settings-quick
   h overlay.close

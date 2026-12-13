@@ -92,7 +92,7 @@ test("a layout option's selected value hides or shows the status block over the 
   assert.equal(shows(withStatus(statusBlock, { size }), { size: true }), true);
 });
 
-test("the Power Tools layout loads without this package: an option can hide every block of it", () => {
+test("the Power Tools layout loads without this package and the status block starts hidden", () => {
   // Herdr asks for the mod of every block unless the block is hidden in the file or the `set`
   // of some option hides it or a node above it (issue #19).
   const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
@@ -115,11 +115,8 @@ test("the Power Tools layout loads without this package: an option can hide ever
     const values = option.kind === "switch" ? ["on", "off"] : option.choices.map(choice => choice.value);
     for (const value of Object.keys(option.set ?? {})) assert.ok(values.includes(value), key + ".set." + value);
   }
-  // With its default, the switch shows the block, as before it existed.
-  assert.equal(layout.options.spotify_mini.default, true);
-  const defaults = Object.fromEntries(Object.entries(layout.options).map(([key, option]) => [key, option.default]));
-  assert.equal(hasStatus(layout, defaults, "spotify-mini"), true);
-  assert.equal(hasStatus(layout, { ...defaults, spotify_mini: false }, "spotify-mini"), false);
+  assert.equal(layout.options.spotify_mini, undefined);
+  assert.equal(hasStatus(layout, {}, "spotify-mini"), false);
 });
 
 const id = "a234567890123456789012";
@@ -232,7 +229,7 @@ function controlHarness(options = {}, shared = () => null) {
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, shared, layoutOptions: () => options, appHome: () => "/demo", statusWidth, run() {},
+    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, run() {},
     openOverlay: overlay => overlays.push(overlay),
     closeOverlay: id => closed.push(id),
     notify: n => warnings.push(n.body),
@@ -392,7 +389,7 @@ test("switching off drops queued transport commands and their readback", async (
 
 test("the visible status row invalidates queued skips across a quick off/on while preserving new input", async () => {
   const options = { spotify_mini: true }, store = {};
-  const shared = key => store[key];
+  const shared = key => key === "powertools.features" ? options : store[key];
   const status = view(new URL("../../../hide-names/mods/hide-names/main.js", import.meta.url), {
     layoutOptions: () => options, shared, setShared: (key, value) => { store[key] = value; },
   });

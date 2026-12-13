@@ -26,7 +26,7 @@ import { quotaPrefs, beginCheck, POLL_SOURCES, settingsSources, mergeAgy, codexF
 import { WEEK_MS } from "./pace.js";
 import { sh } from "./sh.js";
 
-const usageOn = () => layoutOptions().agent_usage !== false;
+const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
 const COLLECT = () => `${appHome()}/mods/agent-usage/collect.mjs`;
 // The state lock can take up to 15 s after any online request has finished.

@@ -341,7 +341,7 @@ export default class Usage extends View {
   }
 
   active() {
-    return !this.closing && layoutOptions().agent_usage !== false;
+    return !this.closing && (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
   }
 
   // Every TICK: the age of the figures changes, and they are collected again every EVERY (every
@@ -2221,7 +2221,7 @@ export default class Usage extends View {
           await cx.sleep(0);
           this.timer?.cancel();
           if (this.overlay) closeOverlay(this.overlay);
-          if (this.disabled) notify({ title: "Agent Usage is off", body: "Turn it on in Settings → Look." });
+          if (this.disabled) notify({ title: "Agent Usage is off", body: "Turn it on in Power Tools Settings → Features." });
         });
       }
       return div().size_0();

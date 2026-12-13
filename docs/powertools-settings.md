@@ -10,6 +10,12 @@ Under **File Explorer**, enter the extensions to open in their system default ap
 
 **Add launcher…** accepts a menu name, a unique ID, and the file or folder targets. For a command, enter each argument on its own line. You can also configure file extensions, search-match arguments, or a macOS bundle identifier. Editing a launcher here keeps its definitions for other operating systems. **Restore defaults…** asks before replacing the list with the built-in presets. [External app file format](external-apps.md)
 
+**Features** controls the background work of [Agent Usage](usage.md), [Machine stats](machine-stats.md), [Docker and DDEV in Spaces](spaces-sidebar.md) and [Spotify Mini](spotify-mini.md). Each starts on when installed and supported. Switch it off to stop new work and hide its controls. An existing command can finish. Turning a feature back on restores your preferences. While Machine stats is on, choose a **Stats refresh** interval of 10, 30 or 60 seconds.
+
+![Power Tools Settings showing the four feature switches and Stats refresh](images/settings-features.webp)
+
+These choices follow you across layouts. On the first use of the updated Power Tools layout, it imports the choices saved for that layout in **Settings → Look**. Look keeps the appearance and sidebar options. The **Docker and DDEV in Spaces** switch controls the sidebar. To skip Docker when collecting agent usage too, turn off **Agent Usage → Collection → Collect devcontainer usage**.
+
 **Quick Actions** lets you choose where agents save new scripts and how long a new background job can run. **Reset** restores the default script directory. Enter the timeout in minutes and click **Apply** or press Enter. The initial timeout is 30 minutes. The gear in the Quick Actions picker opens this section directly. [Quick Actions](quick-actions.md)
 
 **Agent Usage** appears when that mod is installed. Click **Settings** on the Agent Usage dashboard to open this section directly. If you use Agent Usage alone, the same tabs open in a standalone dialog.

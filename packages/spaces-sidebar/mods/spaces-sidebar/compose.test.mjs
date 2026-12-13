@@ -123,7 +123,7 @@ test("switching off during discovery stops the timer and skips docker ps and que
   const timers = new Set(), calls = [], options = { container_discovery: false };
   cx.timer = { every(_ms, fn) { timers.add(fn); return { cancel: () => timers.delete(fn) }; } };
   const stacks = functionsFrom(source, {
-    layoutOptions: () => options,
+    shared: key => key === "powertools.features" ? options : null,
     sh: async () => { calls.push("find"); return { code: 0, stdout: "" }; },
     exec: async (cmd, args) => {
       calls.push(cmd + " " + args[0]);
@@ -157,12 +157,16 @@ test("switching off during discovery stops the timer and skips docker ps and que
   assert.deepEqual(calls, ["find", "ddev list", "docker compose", "docker ps"]);
 });
 
-test("the container_discovery layout switch defaults to on", () => {
-  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
-  const option = layout.options.container_discovery;
-  assert.equal(option.kind, "switch");
-  assert.equal(option.default, true);
-  assert.equal(option.set, undefined, "Spaces itself stays visible");
+test("standalone discovery defaults on and the managed sidebar waits for migration", () => {
+  let tree = {}, prefs;
+  const { enabled } = functionsFrom(source, {
+    shared: () => prefs, layout: () => tree, layoutOptions: () => ({}),
+  }, ["enabled"]);
+  assert.equal(enabled(), true);
+  tree = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
+  assert.equal(enabled(), false);
+  prefs = {};
+  assert.equal(enabled(), true);
 });
 
 test("a completion during a brief disable retires its scan before the timer wakes", async () => {
