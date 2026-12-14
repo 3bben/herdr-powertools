@@ -110,9 +110,9 @@ function rows(m) {
       label: "Delete Branch…", icon: "trash", rule: true,
       act: confirm({
         title: `Delete the branch “${m.name}”?`,
-        detail: "Only a branch whose commits are in another one is deleted: git refuses otherwise. Nothing on a remote is touched.",
+        detail: "This deletes only the local branch. If Git finds unmerged commits, you’ll be asked again.",
         button: "Delete Branch",
-        request: { ...at, op: "branch-delete", name: m.name, expect: { refs: tip } },
+        request: { ...at, op: "branch-delete", name: m.name, expect: { ...here, refs: [["HEAD", m.head ?? null], ...tip] } },
       }),
     });
   } else if (m.kind === "remote") {

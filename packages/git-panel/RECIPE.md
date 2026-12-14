@@ -18,6 +18,8 @@ Offer **Discard All…** in the Uncommitted changes row's right-click menu and i
 
 Offer **Review branch…** on a branch in Refs and on the current repository. Let the reader filter local and remote base refs and open a committed branch comparison in the tab’s Git Diff pane.
 
+Confirm local branch deletion first. Only if Git refuses because the branch is unmerged, warn that commits may be lost and offer **Cancel** or **Delete Anyway**. Recheck the checkout, HEAD and the selected branch’s commit before either attempt. Offer **Go to Open Checkout** when the branch is in use and **Refresh** when it changed or disappeared. Neither button retries deletion.
+
 Offer **Open History** in the menu of a file Git has. It lists the commits that changed the file in the tab's Git Diff pane, at the selected commit.
 
 ## Built from

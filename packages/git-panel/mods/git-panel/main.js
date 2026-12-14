@@ -665,7 +665,16 @@ export default class GitPanel extends View {
     }
     if (this.job !== r || key !== this.draftKey) return;
     this.job = null; this.busy = null;
-    if (done.error) this.note = { error: done.error, at: Date.now() };
+    if (done.unmerged) {
+      openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 188, props: { confirm: {
+        title: `Delete “${r.name}” anyway?`,
+        detail: "This branch isn’t fully merged. You may lose commits that exist only on this branch. Remote branches won’t change.",
+        button: "Delete Anyway",
+        request: { ...r, force: true },
+      } } });
+      return;
+    }
+    if (done.error) this.note = { ...done, at: Date.now() };
     else {
       if (done.note) this.say(done.note);
       // A commit offers its push in the Commit button's place, until something else is chosen.
@@ -1198,6 +1207,7 @@ export default class GitPanel extends View {
 
   head(t) {
     const st = this.status, h = this.current(), to = this.pushTarget();
+    const note = this.note;
     const name = this.root ? base(this.root) : "";
     const survey = this.surveys.get(this.folder()), repos = survey?.repos ?? [], many = Boolean(this.root) && repos.length > 1;
     const states = many ? this.states(survey) : {}, strip = many && repos.length <= STRIP_MOST;
@@ -1234,12 +1244,16 @@ export default class GitPanel extends View {
           .when(Boolean(h?.gone), (x) => x.child(missingUpstreamBadge(t, h))))
         .child(h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.raised).child(tab("graph", "Graph")).child(tab("refs", "Refs")))))
       .when(Boolean(this.state), (e) => e.child(div().px(14).py(5).text_size(11.5).bg(t.blocked + "22").text_color(t.foreground).child(`${this.state} in progress: finish or abort it in a terminal. Actions wait until then.`)))
-      .when(Boolean(this.note), (e) => e.child(h_flex().id("git-note").px(14).py(5).gap(8).items_start().text_size(11.5)
-        .text_color(this.note?.error ? t.ansi1 : t.muted)
-        .child(v_flex().flex_1().min_w(0).child(this.note?.error ?? this.note?.text ?? "")
-          .when(Boolean(this.note?.writer && this.note.error), (x) => x.child(this.button(t, "git-note-writer", ICON("write"), "Choose commit-message writer",
+      .when(Boolean(note), (e) => e.child(h_flex().id("git-note").px(14).py(5).gap(8).items_start().text_size(11.5)
+        .text_color(note.error ? t.ansi1 : t.muted)
+        .child(v_flex().flex_1().min_w(0).child(note.error ?? note.text ?? "")
+          .when(Boolean(note.checkout), (x) => x.child(this.button(t, "git-note-checkout", ICON("open"), `Find an open terminal on ${note.checkout}`,
+            (cx) => { if (this.note === note) this.ask({ op: "open-checkout", branch: note.checkout }, cx); }, { label: "Go to Open Checkout" })))
+          .when(Boolean(note.refresh), (x) => x.child(this.button(t, "git-note-refresh", ICON("fetch"), "Reload this repository",
+            (cx) => { if (this.note === note) { this.note = null; this.refresh(cx); } }, { label: "Refresh" })))
+          .when(Boolean(note.writer && note.error), (x) => x.child(this.button(t, "git-note-writer", ICON("write"), "Choose commit-message writer",
             () => this.chooseWriter(), { label: "Choose writer…" }))))
-        .when(Boolean(this.note?.error), (x) => x.child(div().id("git-note-x").flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+        .when(Boolean(note.error), (x) => x.child(div().id("git-note-x").flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.note = null; cx.notify(); }).child("✕")))));
   }
 
