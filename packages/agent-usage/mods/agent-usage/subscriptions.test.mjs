@@ -8,7 +8,7 @@ import * as subscriptions from "./subscriptions.js";
 import * as limits from "./limits.js";
 import * as reduce from "./reduce.js";
 import * as rules from "./model-rules.js";
-import { HOUR_MS, WEEK_MS } from "./pace.js";
+import { chartForecast, HOUR_MS, WEEK_MS } from "./pace.js";
 
 const { subscriptionReadings, quotaId, quotaPrefs, HIDDEN_QUOTAS, QUOTA_LINKS } = subscriptions;
 const { AGENTS, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK } = registry;
@@ -965,4 +965,58 @@ test("the rows kept for a linked chart are the window's, summed by hour and proj
   assert.deepEqual(view(kept).pts, view(cheap).pts);
   assert.deepEqual(reduce.digestRows(undefined, "codex"), []);
   assert.deepEqual(reduce.digestRows({ keys: ["one"], cells: [[now, 3, 1, 1, 1], "x", [null, 0, 1, 1, 1]] }, "codex"), []);
+});
+
+test("schedule changes update a restored chart and ruler without replacing the snapshot", () => {
+  const at = new Date(2026, 0, 6, 13).getTime(), end = new Date(2026, 0, 12).getTime();
+  const state = {}, mod = panel(state, { chartForecast, Date: class extends Date { static now() { return at; } } });
+  const w = reduce.weekView({ rows: [], claude: { at, week: { pct: 25, resets: end } } }, at);
+  mod.snap = { weeks: { claude: w }, at };
+  const original = mod.reading().weeks.claude;
+  state["agent-usage.forecastSchedule"] = Array.from({ length: 7 }, (_, i) => i < 5 ? [[540, 720], [840, 1080]] : []);
+  const { weeks, rulers } = mod.reading();
+  assert.notEqual(weeks.claude.pace.projected, original.pace.projected);
+  assert.equal(weeks.claude.pace.projected, rulers[0].block.pace.projected);
+  assert.equal(weeks.claude.projection[1][1], 25);
+  assert.equal(weeks.claude.projection.at(-1)[1], weeks.claude.pace.projected);
+  assert.equal(weeks.claude.tops, original.tops);
+  delete state["agent-usage.forecastSchedule"];
+  assert.equal(mod.reading().weeks.claude, original);
+});
+
+test("an early imported reading stays in history without extending the forecast window", () => {
+  const at = new Date(2026, 0, 5, 8).getTime();
+  const start = at + 5 * 60_000, resets = start + WEEK_MS;
+  const file = { ...pi, at, week: { pct: 14.28, resets } };
+  const imports = reduce.importedViews({ rows: [] }, [file], {}, at);
+  const w = imports[quotaId(file)];
+  assert.ok(w.start < at);
+  assert.deepEqual(w.readings, [[at, 14.28]]);
+  const ruler = limits.limitBlock(14.28, resets, WEEK_MS, at);
+  assert.equal(ruler.pace.runsOutAt, null);
+  assert.deepEqual(w.pace, ruler.pace);
+  assert.deepEqual(w.even.slice(0, 2), [[w.start, 0], [start, 0]]);
+  assert.deepEqual(w.projection.slice(0, 2), [[at, 14.28], [start, 14.28]]);
+  assert.equal(w.projection.at(-1)[0], resets);
+
+  // Restored views may have saved the old, extended forecast.
+  const state = {};
+  const mod = panel(state, { chartForecast, Date: class extends Date { static now() { return at; } } });
+  mod.snap = { at, imports: { [w.agent]: { ...w, windowStart: undefined, pace: null } } };
+  assert.deepEqual(mod.reading().weeks[w.agent].pace, ruler.pace);
+  state["agent-usage.forecastSchedule"] = Array(7).fill([[0, 1440]]);
+  const custom = mod.reading();
+  assert.deepEqual(custom.weeks[w.agent].pace, custom.rulers[0].block.pace);
+  assert.deepEqual(custom.weeks[w.agent].even.slice(0, 2), [[w.start, 0], [start, 0]]);
+});
+
+test("a monthly chart and its ruler agree when an online reading precedes the month", () => {
+  const start = new Date(2026, 0, 1, 8, 5).getTime(), at = start - 60_000;
+  const month = { start, resets: new Date(2026, 1, 1, 8, 5).getTime(), pct: 2 };
+  const w = reduce.weekView({ rows: [], copilot: { source: "CLI", at, month } }, at, "copilot");
+  const mod = panel({}, { Date: class extends Date { static now() { return at; } } });
+  mod.snap = { at, weeks: { copilot: w } };
+  const b = mod.reading().rulers[0].block;
+  assert.equal(b.start, start);
+  assert.deepEqual(w.pace, b.pace);
 });
