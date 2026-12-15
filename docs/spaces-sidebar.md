@@ -28,7 +28,7 @@ Right-click a running local DDEV project for **Open site** and **Open Mailpit**.
 
 ## Agents under their spaces
 
-In the Power Tools layout, **Settings → Look → Agents** chooses where agents are listed. **Separate list**, the default, keeps the [Agents list](unread-agents.md) under the spaces. **Under their spaces** drops that list and shows each space's agents right under it, each followed by its helpers.
+In the Power Tools layout, **Settings → Look → Agents** chooses where agents are listed. **Separate list**, the default, keeps the [Agents Sidebar](unread-agents.md) below the spaces. **Under their spaces** shows each space's agents directly beneath it, each followed by its helpers.
 
 Waiting agents and helpers show **Needs you**, or `!` when space is tight. A folded folder shows `!` when someone inside needs you. Finished and unread agents have a solid dot and a heavier name. A spinner means working and a ring means idle.
 

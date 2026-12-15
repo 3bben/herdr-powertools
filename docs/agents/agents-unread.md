@@ -2,7 +2,9 @@
 
 Notes for agents on the mod in `packages/mark-agents-unread/mods/mark-agents-unread/`. The index and what holds for every mod are in `AGENTS.md`.
 
-The gallery calls this mod Mark Agents Unread, and the sidebar heading is Agents. It is a clone of Herdr's `agents` list (from version 0.1.21) where an idle agent can be marked unread. A marked agent is drawn with the done dot and appears in the Done section in the priority view. Since 0.1.19 it is drawn as Herdr's `sheet-side` agents list (`mods/sheet-side/agents.js` and `main.js`), the list of Herdr's `main`, and reads that layout's Helpers option.
+The gallery and docs call this mod **Agents Sidebar**. The heading in Herdr is **Agents**. Keep the package folder and mod ID `mark-agents-unread` so existing installs, layouts, shortcuts and task hooks keep working.
+
+This clone of Herdr's `agents` list (from version 0.1.21) groups agents by priority or space, shows their tasks and helpers, and supports pins and unread marks. An idle agent marked unread gets the done dot and appears under Done in the priority view unless pinned. Since 0.1.19 it is drawn as Herdr's `sheet-side` agents list (`mods/sheet-side/agents.js` and `main.js`), the list of Herdr's `main`, and reads that layout's Helpers option.
 
 ## What is where
 
