@@ -12,6 +12,8 @@ Show the agent count and sort button beside **Agents**. Keep pinned agents first
 
 Click a row to focus its agent. Cmd+Alt+1 through 9 select agents in list order. Click a group heading to fold it or an agent's icon to fold its helpers. A helper that needs attention forces its list open. A pin or unpin shows at once for up to four seconds while `hc label <address> herdr.pinned=1|` is written, and reverts if the write fails.
 
+Cmd+Alt+P steps through agents needing attention, longest wait first, then finished and marked unread replies, newest first.
+
 Click the ring or choose **Mark as unread** from an idle agent's menu. In the priority view, an unpinned idle agent moves to Done. Click the dot or choose **Mark as read** to clear the mark. It also clears when the user returns from another pane or the agent starts working again.
 
 Show OMP's todos, Claude Code's tasks or TodoWrite list, and Codex's plan. Expand the list for the focused agent and any agent that needs attention. Tick and strike through completed tasks. Fold lists longer than eight lines into "N earlier" (including the unfinished count) and "N more". For other working agents, show only the current task. Click the count ("2/5", "✓ 3/3") to fold or expand the list.
