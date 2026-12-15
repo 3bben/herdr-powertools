@@ -9,10 +9,9 @@
 // file only reads those, sets the agent order (pinned agents first in each space, spaces in sidebar
 // order) and keeps which spaces have their agents folded, in localStorage `agents.folded`.
 
-import { agents, terminals, panes, spaces, focused, layoutOptions, machines } from "herdr";
-import { tree, labelsOf, nameUnder, helperChoices, helpersOf, agentRow, subRow, RANK } from "./agent-row.js";
+import { panes, spaces, focused, layoutOptions, machines } from "herdr";
+import { tree, labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK } from "./agent-row.js";
 import { openAgentMenu } from "./agent-menu.js";
-import { marks } from "./unread.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 import { hidden as namesHidden } from "./names.js";
@@ -22,19 +21,38 @@ const FOLDED = "agents.folded";
 
 export const under = () => layoutOptions().agents === "spaces";
 
-// An agent as the rows draw it: a pin just asked for shows at once, and an idle agent marked unread
-// reads as done. `unread`: marks().
-export const drawnStatus = (a, unread) => (a.status === "idle" && unread[a.address] ? "done" : a.status);
-
-// The most urgent of a space's agents, an unread one counting as done; null with none.
-// `bySpace`: space id -> its agents (agents()), `unread`: marks().
-export function urgency(id, bySpace, unread) {
-  let top = null;
-  for (const a of bySpace.get(id) ?? []) {
-    const s = drawnStatus(a, unread);
-    if ((RANK[s] ?? 0) > (RANK[top] ?? 0)) top = s;
+// Helpers without panes are only in terminals(). Follow live parent links up from each
+// blocked helper, stopping at an already visited ancestor. The order of terminals can vary.
+function blockedParents(all, listed) {
+  const parents = new Map(), blocked = new Set();
+  for (const t of all) {
+    if (t.state !== "live" || !t.parent) continue;
+    parents.set(t.address, t.parent);
+    if (kidStatus(t, listed) === "blocked") blocked.add(t.parent);
   }
-  return top;
+  // Set iteration visits the ancestors added here too, each at most once.
+  for (const address of blocked) {
+    const parent = parents.get(address);
+    if (parent) blocked.add(parent);
+  }
+  return blocked;
+}
+
+// One snapshot for the badges, folded folders, rail and optional rows. A blocked helper
+// raises the space's urgency without changing the agent's own status or adding to its count.
+export function agentSnapshot(raw, all, unread) {
+  const list = raw.map((a) => a.status === "idle" && unread[a.address] ? { ...a, status: "done", unread: true } : a);
+  const listed = new Map(list.map((a) => [a.address, a.status]));
+  const blocked = blockedParents(all, listed);
+  const activity = new Map();
+  for (const a of list) {
+    const own = activity.get(a.space) ?? { count: 0, status: "idle" };
+    const status = blocked.has(a.address) ? "blocked" : a.status;
+    own.count++;
+    if (RANK[status] > RANK[own.status]) own.status = status;
+    activity.set(a.space, own);
+  }
+  return { list, all, listed, activity };
 }
 
 // The agents grouped by space, in the order of `list` with pinned ones first, leaving out kept
@@ -68,16 +86,12 @@ export class UnderSpaces {
   }
 
   // Once per render, before the rows.
-  prepare() {
-    const now = Date.now();
-    const unread = marks();
-    const raw = pins.drawn(agents());
-    this.now = now;
-    this.list = raw.map((a) => (a.status === "idle" && unread[a.address] ? { ...a, status: "done", unread: true } : a));
-    this.listed = new Map(this.list.map((a) => [a.address, a.status]));
-    this.all = terminals();
-    this.groups = bySpace(this.list, this.all);
-    this.labelOf = labelsOf(this.list, panes(), spaces());
+  prepare({ list, all, listed }) {
+    this.now = Date.now();
+    this.listed = listed;
+    this.all = all;
+    this.groups = bySpace(pins.drawn(list), all);
+    this.labelOf = labelsOf(list, panes(), spaces());
     this.choices = helperChoices();
     this.shown = focused()?.agent ?? null;
     this.hidden = namesHidden();

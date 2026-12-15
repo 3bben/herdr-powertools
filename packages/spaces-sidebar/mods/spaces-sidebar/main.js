@@ -22,7 +22,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
+import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
 import * as model from "./model.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
@@ -32,7 +32,7 @@ import Naming from "./naming.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
 import { statsRow, statsSide, currentStats, STATS_KEY } from "./stats-row.js";
-import { UnderSpaces, under, urgency, agentOrder } from "./agents.js";
+import { UnderSpaces, under, agentSnapshot, agentOrder } from "./agents.js";
 import AgentMenu from "./agent-menu.js";
 import { marks } from "./unread.js";
 import { RANK } from "./agent-row.js";
@@ -1180,11 +1180,8 @@ export default class Spaces extends View {
     const letters = lettersOn();
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const own = this.stackMap[w.id] ?? [];
-    const mine = agents().filter((a) => a.space === w.id);
-    const sessions = mine.length;
-    // An idle agent marked unread in the agents list (mark-agents-unread) counts as done here too.
-    const unread = shared("agents.unread") ?? {};
-    const urgent = ["blocked", "done", "working"].find((st) => mine.some((a) => (a.status === "idle" && unread[a.address] ? "done" : a.status) === st)) ?? "idle";
+    const sessions = this.activity.get(w.id)?.count ?? 0;
+    const urgent = this.statusOf(w);
     const label = names.space(w.name); // hide names
     // With dots, a leading emoji is the mark and leaves the name (as sheet-side).
     const emoji = !letters && !tree ? EMOJI.exec(label)?.[0] : null;
@@ -1272,10 +1269,9 @@ export default class Spaces extends View {
       .child(el);
   }
 
-  // A space's state for its folder's mark and the rail: Herdr's, or done when one of its agents is
-  // marked unread (mark-agents-unread) and nothing in it is more urgent.
+  // The badge, folded folders and rail all include blocked helpers and unread marks.
   statusOf(w) {
-    const own = urgency(w.id, this.agentsBySpace ?? new Map(), this.unread ?? {});
+    const own = this.activity.get(w.id)?.status;
     return (RANK[own] ?? 0) > (RANK[w.status] ?? 0) ? own : w.status;
   }
 
@@ -1485,18 +1481,14 @@ export default class Spaces extends View {
     const collapsed = narrow();
     const sp = spaces();
     this.assignColors(sp);
-    // Agents by space and the unread marks, for the folders' and the rail's marks (statusOf()).
-    this.unread = marks();
-    this.agentsBySpace = new Map();
-    for (const a of agents()) {
-      if (!this.agentsBySpace.has(a.space)) this.agentsBySpace.set(a.space, []);
-      this.agentsBySpace.get(a.space).push(a);
-    }
+    const raw = agents();
+    const snapshot = agentSnapshot(raw, raw.length ? terminals() : [], marks());
+    this.activity = snapshot.activity;
     // The agents under their spaces (the layout's Agents option): the agents list, in a 0 px block,
     // leaves the order to this one.
     this.showAgents = under();
     if (this.showAgents) {
-      this.agentsUnder.prepare();
+      this.agentsUnder.prepare(snapshot);
       if (!checking()) {
         this.agentsUnder.prune(sp);
         this.agentsUnder.wake(cx);

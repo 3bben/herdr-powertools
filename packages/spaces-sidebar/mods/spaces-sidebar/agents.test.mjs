@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = (name) => new URL(name, import.meta.url);
-const rows = functionsFrom(source("./agent-row.js"), {}, ["tree", "RANK"]);
-const { bySpace, agentOrder, urgency, drawnStatus } = functionsFrom(source("./agents.js"), rows, ["bySpace", "agentOrder", "urgency", "drawnStatus"]);
+const rows = functionsFrom(source("./agent-row.js"), {}, ["tree", "kidStatus", "RANK"]);
+const { bySpace, agentOrder, agentSnapshot, UnderSpaces } = functionsFrom(source("./agents.js"), rows, ["bySpace", "agentOrder", "agentSnapshot", "UnderSpaces"]);
 
 const agent = (address, space, more = {}) => ({ address, space, status: "idle", pinned: false, ...more });
-const live = (address, parent) => ({ address, parent, state: "live" });
+const live = (address, parent, status) => ({ address, parent, state: "live", status });
 
 test("agents are grouped by space, pinned ones first, in the list's order", () => {
   const list = [agent("t1", "a"), agent("t2", "b"), agent("t3", "a", { pinned: true }), agent("t4", "a")];
@@ -34,13 +34,77 @@ test("the order follows the sidebar's spaces, then spaces it doesn't list, folde
 });
 
 test("a space speaks for its most urgent agent, an unread one counting as done", () => {
-  const groups = new Map([["a", [agent("t1", "a"), agent("t2", "a", { status: "working" })]], ["b", [agent("t3", "b")]]]);
-  const unread = { t1: { left: false }, t3: { left: true } };
-  assert.equal(urgency("a", groups, unread), "done");
-  assert.equal(urgency("a", groups, {}), "working");
-  assert.equal(urgency("b", groups, unread), "done");
-  assert.equal(urgency("c", groups, unread), null);
-  assert.equal(drawnStatus(agent("t9", "a", { status: "working" }), { t9: {} }), "working");
-  const blocked = new Map([["a", [agent("t1", "a"), agent("t2", "a", { status: "blocked" })]]]);
-  assert.equal(urgency("a", blocked, unread), "blocked");
+  const agents = [agent("t1", "a"), agent("t2", "a", { status: "working" }), agent("t3", "b")];
+  const unread = { t1: { left: false }, t2: {}, t3: { left: true } };
+  const { activity, listed } = agentSnapshot(agents, [], unread);
+  assert.equal(activity.get("a").status, "done");
+  assert.equal(activity.get("b").status, "done");
+  assert.equal(activity.has("c"), false);
+  assert.equal(listed.get("t2"), "working");
+  assert.equal(agentSnapshot(agents, [], {}).activity.get("a").status, "working");
+  agents.push(agent("t4", "a", { status: "blocked" }));
+  assert.equal(agentSnapshot(agents, [], unread).activity.get("a").status, "blocked");
+});
+
+test("a blocked helper raises the space warning without adding an agent or changing its parent", () => {
+  const agents = [agent("t1", "a", { status: "working" }), agent("host/t1", "host/b")];
+  const all = [live("t2", "t1", "blocked")];
+  const { activity, listed } = agentSnapshot(agents, all, {});
+  assert.deepEqual({ ...activity.get("a") }, { count: 1, status: "blocked" });
+  assert.equal(activity.get("host/b").status, "idle");
+  assert.equal(listed.get("t1"), "working");
+  all[0].status = "done";
+  assert.equal(agentSnapshot(agents, all, {}).activity.get("a").status, "working");
+});
+
+test("a nested helper error outranks unread marks through a folded subfolder, even on the rail", () => {
+  const agents = [agent("t1", "a")];
+  const all = [live("t3", "t2", "error"), live("t2", "t1", "working")];
+  const { activity, listed } = agentSnapshot(agents, all, { t1: {} });
+  assert.equal(listed.get("t1"), "done");
+  // Capture the warning color on the real folder, rail and badge elements.
+  const warnings = [], theme = { blocked: "red" };
+  function element() {
+    let red = false;
+    const el = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "when" && a) b(el);
+      if ((method === "text_color" || method === "bg") && a === theme.blocked) red = true;
+      if (method === "child" && red) warnings.push(a);
+      return el;
+    } });
+    return el;
+  }
+  const panel = view(source("./main.js"), {
+    model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
+    names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
+  });
+  panel.activity = activity;
+  panel.shown = new Set(["a"]);
+  panel.stackMap = {};
+  panel.showAgents = true;
+  panel.agentsUnder = new UnderSpaces();
+  panel.agentsUnder.groups = bySpace(agents, all);
+  panel.agentsUnder.folded.add("a");
+  const space = { r: { w: { id: "a", name: "App", status: "idle" } }, kids: [] };
+  const child = { f: { id: "sub", folded: true }, subs: [], members: [space] };
+  const parent = { f: { id: "root", on: null, folded: true }, subs: [child], members: [] };
+  for (const folder of [parent, child, null]) {
+    for (const rail of [false, true]) {
+      warnings.length = 0;
+      panel.section([parent], theme, rail);
+      assert.deepEqual(warnings, [folder || rail ? "●" : "1"]);
+    }
+    if (folder) folder.f.folded = false;
+  }
+});
+
+test("a helper must still be live and reachable to warn its parent's space", () => {
+  const agents = [agent("t1", "a"), agent("t2", "a")];
+  const all = [
+    { ...live("t3", "t1", "blocked"), state: "exited" },
+    live("t4", "t3", "error"),
+    live("t5", "t1", "working"),
+    live("t2", "t1", "error"), // A kept helper uses its listed status.
+  ];
+  assert.deepEqual({ ...agentSnapshot(agents, all, {}).activity.get("a") }, { count: 2, status: "idle" });
 });
