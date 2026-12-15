@@ -68,6 +68,15 @@ const SCRIPT = [
   '; }`,
   "out() { n=${2##*\"$NL\"}; [ \"$n\" = - ] || n=$((skip + n)); printf '%s\\t%s\\t%s\\t%s\\n' \"$key\" \"$1\" \"$n\" \"${2%\"$NL\"*}\"; }",
   "scan() {",
+  // The optional Codex hook atomically replaces the whole plan. The last 64 bytes
+  // can be identical even when the first step changes, so stamp the whole file.
+  '  if [ "$kind" = codex ] && [ -n "$plan" ] && [ -f "$plan" ]; then',
+  '    s="p$(cksum < "$plan" | tr " " .)||$plan"',
+  "    if [ \"$s\" = \"$prev\" ]; then printf '%s\\tsame\\n' \"$key\"; return; fi",
+  '    p=$(page < "$plan")',
+  '    [ "$s" = "p$(cksum < "$plan" | tr " " .)||$plan" ] && out "$s" "$p"',
+  '    return',
+  '  fi',
   "  case $kind in omp) pat=$po ;; claude) pat=$pc ;; *) pat=$px ;; esac",
   "  case $f in",
   "    @claude:*)",
@@ -106,8 +115,8 @@ const SCRIPT = [
   "  fi",
   "  out \"$s\" \"$p\"",
   "}",
-  "while [ $# -ge 6 ]; do",
-  "  key=$1; kind=$2; f=$3; prev=$4; skip=$5; pid=$6; all=; shift 6",
+  "while [ $# -ge 7 ]; do",
+  "  key=$1; kind=$2; f=$3; prev=$4; plan=$5; skip=$6; pid=$7; all=; shift 7",
   "  scan",
   // Observe the PID record after the scan so a session switch during the read invalidates it.
   `  if [ -n "$pid" ]; then
@@ -149,8 +158,9 @@ function collect(w, page) {
 }
 
 function work(binding, rebound = false) {
-  const { address, kind, before, where, claudeId } = binding;
-  return { binding, kind, before, rebound, args: [address, kind, claudeId ? `@claude:${claudeId}` : where, before ?? "-"] };
+  const { address, kind, before, where, claudeId, session, pid } = binding;
+  const plan = kind === "codex" && session ? `${homeDir()}/.cache/herdr-powertools/codex-plans/${pid}-${session}.json` : "";
+  return { binding, kind, before, rebound, args: [address, kind, claudeId ? `@claude:${claudeId}` : where, before ?? "-", plan] };
 }
 
 export class TaskReader {

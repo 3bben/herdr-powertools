@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { win32 } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { taskPublisher, transcriptPath } from "./task-reporting.mjs";
@@ -48,19 +49,48 @@ function hookOwner(table, pid) {
   return null;
 }
 
+// PostToolUse sees the resolved plan even if the transcript only has JavaScript.
+// Keep task text local, out of Core labels, command arguments and the watched mod folder.
+function savePlan(home, pid, session, plan) {
+  const dir = join(home, ".cache", "herdr-powertools", "codex-plans");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, `${pid}-${session}.json`);
+  const temp = `${file}.${process.pid}.tmp`;
+  const data = JSON.stringify({ payload: { name: "update_plan", arguments: { plan } } });
+  writeFileSync(temp, data + "\n", { mode: 0o600, flag: "wx" });
+  try { renameSync(temp, file); }
+  finally { rmSync(temp, { force: true }); }
+
+  const cutoff = Date.now() - 7 * 86_400_000;
+  for (const name of readdirSync(dir)) {
+    if (!/^\d+-[\w.-]+\.json(?:\.\d+\.tmp)?$/.test(name)) continue;
+    const path = join(dir, name);
+    try { if (statSync(path).mtimeMs < cutoff) rmSync(path); } catch { /* another hook may have removed it */ }
+  }
+}
+
 /**
  * @param {string} input
- * @param {{env?: NodeJS.ProcessEnv, pid?: number, readProcesses?: typeof processes,
+ * @param {{env?: NodeJS.ProcessEnv, pid?: number, home?: string, readProcesses?: typeof processes,
  *   publisher?: import("./task-reporting.mjs").TaskPublisher|null}} [options]
  */
-export async function reportCodexSession(input, { env = process.env, pid = process.pid, readProcesses = processes,
+export async function reportCodexSession(input, { env = process.env, pid = process.pid, home = homedir(), readProcesses = processes,
   publisher = taskPublisher(env) } = {}) {
   if (!publisher) return;
   try {
     const event = JSON.parse(input);
     const session = event?.session_id;
-    if (event?.hook_event_name !== "SessionStart" || typeof session !== "string" || session.length > 128
+    if (typeof session !== "string" || session.length > 128
       || session === "." || session === ".." || !session || /[^\w.-]/.test(session)) return;
+    let onBound;
+    if (event.hook_event_name === "PostToolUse") {
+      const steps = event.tool_input?.plan;
+      if (event.tool_name !== "update_plan" || !Array.isArray(steps)
+        || !steps.every(t => typeof t?.step === "string" && t.step.trim()
+          && ["pending", "in_progress", "completed"].includes(t.status))) return;
+      const plan = steps.map(({ step, status }) => ({ step, status }));
+      onBound = pid => savePlan(home, pid, session, plan);
+    } else if (event.hook_event_name !== "SessionStart") return;
     const owner = hookOwner(await readProcesses(), pid);
     if (!owner) return;
     // The label uses the foreground PID. Only count the parent after verifying the npm launcher.
@@ -82,7 +112,7 @@ export async function reportCodexSession(input, { env = process.env, pid = proce
       if (firstOption === 2) launcherPid = foreground.pid;
       return true;
     }, undefined, label => label?.kind === "codex" && typeof label.session === "string" && label.session !== session
-      && (label.pid === owner.pid || (launcherPid !== null && label.pid === launcherPid)));
+      && (label.pid === owner.pid || (launcherPid !== null && label.pid === launcherPid)), onBound);
   } catch { /* No hook output: Core, the process table, or stdin may be unavailable. */ }
 }
 

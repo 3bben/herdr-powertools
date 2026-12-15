@@ -15,6 +15,7 @@ import { windowsTaskChildren } from "./task-processes.mjs";
  * @param {() => boolean} [current]
  * @param {(label: any) => boolean} [stale] When the session cannot be reported, remove the
  *   terminal's current label if this says it is the reporter's own, for an earlier session.
+ * @param {(pid: number) => void} [onBound] Instead of writing a label, act only on an existing match.
  * @returns {Promise<boolean>}
  */
 
@@ -54,7 +55,7 @@ export function taskPublisher(env = process.env, { run = exec, listening = isLis
   // The terminal id is local to the core that issued it, not to the user's HC_SOCKET.
   const options = { env: { ...env, HC_SOCKET: socket }, timeout: 1_500, windowsHide: true };
 
-  return async (kind, session, owns, current = () => true, stale) => {
+  return async (kind, session, owns, current = () => true, stale, onBound) => {
     try {
       if (!current() || !await listening(socket)) return false;
     } catch { return false; }
@@ -70,6 +71,12 @@ export function taskPublisher(env = process.env, { run = exec, listening = isLis
           if (!current()) return false;
           if (owner) {
             const identity = owner === true ? { pid: foreground.pid } : owner;
+            if (onBound) {
+              const label = JSON.parse(terminal.labels?.["powertools.tasks"] ?? "null");
+              if (label?.kind !== kind || label.pid !== identity.pid || label.session !== session.session) return false;
+              onBound(identity.pid);
+              return true;
+            }
             // The label is idempotent: a retry after a failed write cannot duplicate it.
             await run("hc", ["label", id, `powertools.tasks=${JSON.stringify({ kind, ...identity, ...session })}`], options);
             return true;
@@ -82,7 +89,7 @@ export function taskPublisher(env = process.env, { run = exec, listening = isLis
     // Not reported: the reporter's own earlier label would show the previous session's list.
     // Removing it needs hc too, so a label stays when hc is unavailable.
     const label = last?.labels?.["powertools.tasks"];
-    if (stale && label && current()) {
+    if (!onBound && stale && label && current()) {
       try { if (stale(JSON.parse(label))) await run("hc", ["label", id, "powertools.tasks="], options); }
       catch { /* Unparsable or not removable: left as it is. */ }
     }

@@ -38,9 +38,9 @@ The sidebar reads local agents' own task lists every four seconds while Herdr's 
   ```
 
   With a custom Herdr home, use the installed extension's path instead. You can add the same arguments to your usual OMP launch command.
-- **Codex:** Add the bundled hook below, then start `codex --no-daemon` in Herdr. The embedded server lets the hook verify which terminal owns the session. A shared daemon does not reliably have that terminal identity. If you use `CODEX_HOME`, set it in the environment that starts both Herdr and Codex: when Codex reports no transcript path, the sidebar looks for the session under that folder.
+- **Codex:** Start `codex --no-daemon` in Herdr after the setup below. The embedded server lets the hook verify which terminal owns the session. A shared daemon does not reliably have that terminal identity. If you use `CODEX_HOME`, set it in the environment that starts both Herdr and Codex so the sidebar can find the transcript.
 
-Add a `SessionStart` entry to `$CODEX_HOME/hooks.json` (`~/.codex/hooks.json` by default). Keep any existing hooks and add this handler to the array. Use the actual absolute path to the installed `codex-tasks.mjs`; forward slashes work on Windows too. `node` and `hc` must be on the hook's PATH.
+Add the following entries to `$CODEX_HOME/hooks.json` (`~/.codex/hooks.json` by default). Keep existing hooks. If you already have the Power Tools `SessionStart` entry, add only `PostToolUse`. Use the absolute path to the installed `codex-tasks.mjs` in both entries. Forward slashes work on Windows too. `node` and `hc` must be on the hook's PATH.
 
 ```json
 {
@@ -54,12 +54,34 @@ Add a `SessionStart` entry to `$CODEX_HOME/hooks.json` (`~/.codex/hooks.json` by
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^update_plan$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/path/to/herdr-app/mods/mark-agents-unread/codex-tasks.mjs\""
+          }
+        ]
+      }
     ]
   }
 }
 ```
 
-In Codex, open `/hooks` to review and trust the new hook, then restart with `codex --no-daemon`. Leave the hook synchronous so session changes are recorded in order. Codex may not report the session until you send the first prompt. If a launcher hides the foreground process, launch the native `codex` or `codex.exe` directly.
+Enable the plan tool in `$CODEX_HOME/config.toml` (usually `~/.codex/config.toml`). Codex CLI 0.177.4 leaves it off by default.
+
+```toml
+[tools.update_plan]
+enabled = true
+```
+
+In Codex, open `/hooks` to review and trust both hooks, then restart with `codex --no-daemon`. Leave both synchronous so updates arrive in order. Codex may not report the session until you send the first prompt. If a launcher hides the foreground process, launch the native `codex` or `codex.exe` directly.
+
+The list appears when Codex calls `update_plan`. To try it, ask Codex to use that tool for three steps and update it after each step.
+
+`SessionStart` links the terminal to the session. On its own it lets the sidebar read direct plan calls and simple calls with the steps written out in code mode. The optional `PostToolUse` hook also captures steps built from variables. It keeps the latest step names and statuses for each process and session in `~/.cache/herdr-powertools/codex-plans/`. The sidebar prefers this copy while it exists. Each update removes copies older than seven days. You can delete the cache at any time.
 
 If both attempts to report a new session fail, the hook tries to clear the old checklist only when it can identify the new session and verify that the terminal label belongs to an earlier session of the same Codex process. If process lookup fails or Herdr's core cannot read or clear the label, the old checklist can remain until the next successful report.
 

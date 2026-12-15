@@ -14,13 +14,13 @@
 //   CLAUDE_CODE_ENABLE_TASKS=0), a `TodoWrite` call, `"name":"TodoWrite"`, whose `input.todos[]` is
 //   the whole list.
 // - Codex: an `update_plan` call, `"name":"update_plan"`, whose `arguments` (a JSON string) has
-//   `plan[]`, the whole plan.
+//   `plan[]`, the whole plan. Code mode records the call as JavaScript in `exec`'s input.
 // A harness that keeps none (Copilot CLI keeps its in an SQLite database) shows none.
 
 export const KINDS = {
   omp: { needle: '"toolName":"todo"\n"customType":"user_todo_edit"', parse: parseOmp },
   claude: { needle: '"name":"TodoWrite"\n"name":"TaskUpdate"\n"task":{"id"', parse: parseClaude, all: replayClaude },
-  codex: { needle: '"name":"update_plan"', parse: parseCodex },
+  codex: { needle: '"name":"update_plan"\ntools.update_plan', parse: parseCodex },
 };
 
 // Each harness's words for a task's state, in four: done, active, pending, blocked.
@@ -102,11 +102,41 @@ export function replayClaude(lines) {
   return clean([...tasks].sort((a, b) => Number(a[0]) - Number(b[0])).map(([, t]) => task(t.subject, t.status)));
 }
 
+// In code mode the transcript keeps the source, not the arguments passed to the tool.
+// Accept a standalone call, optionally wrapped in text(). Never evaluate transcript code.
+// Convert only literal strings, keys and punctuation to JSON, leaving structure to JSON.parse.
+function execPlan(input) {
+  if (typeof input !== "string") return null;
+  const call = /^\s*(?:\/\/ @exec:[^\n]*\n\s*)?(text\s*\(\s*)?await\s+tools\.update_plan\s*\(\s*/.exec(input);
+  if (!call) return null;
+  const token = /\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[a-zA-Z_]\w*(?=\s*:)|[{}\[\],:])/y;
+  let at = call[0].length;
+  const json = [];
+  for (;;) {
+    token.lastIndex = at;
+    const match = token.exec(input);
+    if (!match) break;
+    at = token.lastIndex;
+    const value = match[1];
+    if ((value === "}" || value === "]") && json.at(-1) === ",") json.pop();
+    if (value.startsWith("'")) {
+      const body = value.slice(1, -1).replace(/\\.|"/g, (s) => s === "\\'" ? "'" : s === '"' ? '\\"' : s);
+      json.push('"' + body + '"');
+    } else if (/^[a-zA-Z_]/.test(value)) json.push(JSON.stringify(value));
+    else json.push(value);
+  }
+  const end = call[1] ? /^\s*\)\s*\)\s*;?\s*$/ : /^\s*\)\s*;?\s*$/;
+  return end.test(input.slice(at)) ? JSON.parse(json.join("")) : null;
+}
+
 export function parseCodex(line) {
   const p = JSON.parse(line)?.payload;
-  if (p?.name !== "update_plan") return null;
-  let args = p.arguments;
-  if (typeof args === "string") args = JSON.parse(args);
+  let args;
+  if (p?.name === "update_plan") {
+    args = typeof p.arguments === "string" ? JSON.parse(p.arguments) : p.arguments;
+  } else if (p?.name === "exec" && p.type === "custom_tool_call" && (!p.status || p.status === "completed")) {
+    args = execPlan(p.input);
+  } else return null;
   return clean(args?.plan?.map((t) => task(t?.step, t?.status)));
 }
 

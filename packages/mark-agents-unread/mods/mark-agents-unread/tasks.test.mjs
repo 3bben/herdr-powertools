@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import * as data from "./task-data.js";
 import * as processes from "./task-processes.mjs";
+import { reportCodexSession } from "./codex-tasks.mjs";
+import { taskPublisher } from "./task-reporting.mjs";
 
 const { parse, kindOf, windowed, current, readOutput, nextState, drawnStatus, earlier } = data;
 
@@ -61,6 +63,38 @@ test("Codex: update_plan's arguments, a JSON string", () => {
   const line = JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "update_plan",
     arguments: JSON.stringify({ plan: [{ step: "Inspect", status: "completed" }, { step: "Patch", status: "pending" }] }) } });
   assert.deepEqual(parse("codex", line), [{ text: "Inspect", status: "done" }, { text: "Patch", status: "pending" }]);
+});
+
+const codexExec = (input, overrides = {}) => JSON.stringify({
+  type: "response_item", payload: { type: "custom_tool_call", name: "exec", status: "completed", input, ...overrides },
+});
+
+test("Codex: a literal plan inside exec, including JavaScript keys, quotes and trailing commas", () => {
+  const input = `text(await tools.update_plan({
+    explanation: "Check progress",
+    plan: [
+      {step: 'Check "files" (日)', status: 'completed'},
+      {status: "in_progress", step: "Read C:\\\\work, } and ( )"},
+      {step: 'It\\'s done', status: 'pending',},
+    ],
+  }));\n`;
+  assert.deepEqual(parse("codex", codexExec(input)), [
+    { text: 'Check "files" (日)', status: "done" },
+    { text: "Read C:\\work, } and ( )", status: "active" },
+    { text: "It's done", status: "pending" },
+  ]);
+});
+
+test("Codex: ignore quoted examples, unrelated calls, failed calls and computed plans", () => {
+  const call = 'await tools.update_plan({plan:[{step:"Example",status:"pending"}]})';
+  for (const line of [
+    codexExec(call, { name: "other" }), codexExec(call, { status: "failed" }),
+    codexExec(call, { type: "custom_tool_call_output" }), codexExec(`// ${call}`),
+    codexExec(`await tools.exec_command({cmd: '${call}'})`), codexExec(`text('${call}')`),
+    codexExec("await tools.update_plan({plan: buildPlan()})"), codexExec(call.slice(0, -1)),
+    codexExec('await tools.update_plan({plan:[{step: "Wrong" + suffix}]})'),
+    codexExec('await tools.update_plan({plan:[{step: `Do ${thing}`}]})'),
+  ]) assert.equal(parse("codex", line), null);
 });
 
 test("a line that is not JSON, or empty, holds no list", () => {
@@ -412,6 +446,77 @@ test("Codex reads the current native transcript, then its rollout by exact sessi
   assert.equal(await h.poll(), null);
   labels["powertools.tasks"] = native("codex", 10, { transcript: exact, session: "01a" });
   assert.equal(await h.poll(), null);
+});
+
+test("Codex reads direct and exec plans in order, including partial appends and clearing", async (t) => {
+  const h = taskHost(t), transcript = `${h.dir}/session.jsonl`;
+  h.add("t1", "codex", 11, { "powertools.tasks": native("codex", 11, { transcript }) });
+  const start = codexExec('await tools.update_plan({"plan":[{"step":"Inspect","status":"in_progress"}]})\n');
+  writeFileSync(transcript, planned("Previous") + start + "\n");
+  assert.deepEqual(await h.poll(), [{ text: "Inspect", status: "active" }]);
+  appendFileSync(transcript, codexExec('await tools.update_plan({plan:[{step:"Inspect",status:"completed"}]})'));
+  assert.deepEqual(await h.poll(), [{ text: "Inspect", status: "active" }]);
+  appendFileSync(transcript, "\n" + codexExec('text("tools.update_plan({plan:[]})")') + "\n");
+  assert.deepEqual(await h.poll(), [{ text: "Inspect", status: "done" }]);
+  appendFileSync(transcript, planned("Next"));
+  assert.deepEqual(await h.poll(), listWith("Next"));
+  appendFileSync(transcript, codexExec("await tools.update_plan({plan:[]})") + "\n");
+  assert.equal(await h.poll(), null);
+});
+
+test("Codex PostToolUse publishes computed plans only for the bound session and process", async (t) => {
+  const h = taskHost(t), transcript = `${h.dir}/exec.jsonl`;
+  writeFileSync(transcript, planned("From transcript") + codexExec("await tools.update_plan({plan: steps})") + "\n");
+  const labels = { "powertools.tasks": native("codex", 11, { session: "one", transcript }) };
+  const terminal = h.add("t1", "codex", 11, labels);
+  const reads = [];
+  const publisher = taskPublisher({
+    HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: process.platform === "win32" ? String.raw`\\.\pipe\tasks-fixture` : "/tmp/tasks.sock",
+  }, {
+    listening: async () => true, settle: async () => {},
+    run: async (_cmd, args) => {
+      reads.push(args[0]);
+      return { stdout: JSON.stringify({ ...terminal, state: "live", foreground: { pid: 11, name: "codex", argv: ["codex"] } }) };
+    },
+  });
+  const send = (plan, overrides = {}) => reportCodexSession(JSON.stringify({
+    hook_event_name: "PostToolUse", tool_name: "update_plan", tool_input: { plan }, session_id: "one", ...overrides,
+  }), { home: h.dir, pid: 12, publisher, readProcesses: async () => new Map([
+    [12, { pid: 12, parent: 11, name: "node" }], [11, { pid: 11, parent: 1, name: "codex" }],
+  ]) });
+  const steps = ["Check hook", "Show plan", "Verify the unchanged trailing steps"].map(step => ({ step, status: "pending" }));
+  const cache = join(h.dir, ".cache", "herdr-powertools", "codex-plans");
+  await send(steps, { session_id: "two" });
+  await send(steps, { tool_name: "other" });
+  await send([{ step: "Missing status" }]);
+  assert.equal(existsSync(cache), false);
+  assert.deepEqual(await h.poll(), listWith("From transcript"));
+  await send(steps);
+  const expected = steps.map(({ step }) => ({ text: step, status: "pending" }));
+  assert.deepEqual(await h.poll(), expected);
+  steps[0].status = "in_progress";
+  await send(steps);
+  expected[0].status = "active";
+  assert.deepEqual(await h.poll(), expected);
+  labels["powertools.tasks"] = native("codex", 11, { session: "two", transcript });
+  assert.deepEqual(await h.poll(), listWith("From transcript"));
+  terminal.foreground.pid = 14;
+  labels["powertools.tasks"] = native("codex", 14, { session: "one", transcript });
+  assert.deepEqual(await h.poll(), listWith("From transcript"));
+  terminal.foreground.pid = 11;
+  labels["powertools.tasks"] = native("codex", 11, { session: "one", transcript });
+  await send([]);
+  assert.equal(await h.poll(), null);
+  rmSync(join(cache, "11-one.json"));
+  assert.deepEqual(await h.poll(), listWith("From transcript"));
+  const old = join(cache, "99-previous.json");
+  writeFileSync(old, "{}");
+  utimesSync(old, 1, 1);
+  const long = "日".repeat(50000);
+  await send([{ step: long, status: "pending" }]);
+  assert.equal(existsSync(old), false);
+  assert.deepEqual(await h.poll(), listWith(long));
+  assert.ok(reads.every(cmd => cmd === "get"));
 });
 
 test("an in-flight result cannot restore tasks after a foreground change or a missed read", async (t) => {
