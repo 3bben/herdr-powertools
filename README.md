@@ -79,6 +79,8 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 
 ![The Agents list before and after an idle agent is marked unread: it moves from Idle to Done](docs/images/unread-agents.webp)
 
+**What each agent is doing.** OMP, Claude Code and Codex show their task lists for the agent you're looking at and any agent that needs your attention. Lists longer than eight lines start folded. Other working agents show just their current task.
+
 <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents, in the order drawn. [Everything about unread agents](docs/unread-agents.md)
 
 ### Git Panel

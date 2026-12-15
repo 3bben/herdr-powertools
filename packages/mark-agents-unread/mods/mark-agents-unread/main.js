@@ -13,6 +13,7 @@ import Menu from "./menu.js";
 import { KEY as UNREAD, marks, toggle } from "./unread.js";
 import * as pins from "./pins.js";
 import * as alias from "./alias.js";
+import { TaskReader, TaskView } from "./tasks.js";
 
 const MOD = "mark-agents-unread";
 // How long a marked agent must be missing, its machine's layout readable, before its mark goes.
@@ -131,6 +132,9 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     this.writingPins = new Set(); // addresses whose pin this copy is writing now: one write per row
+    // Each agent's task list (tasks.js): read from its session log, drawn under its row.
+    this.tasks = new TaskReader();
+    this.taskView = new TaskView();
     // Background work: not in a check, which would leave the loop and the timer stranded.
     if (checking()) return;
     cx.spawn(async (cx) => {
@@ -141,6 +145,7 @@ export default class Agents extends View {
     });
     // The ages move on: redrawn only while the window shows and there are agents (as sheet-side).
     cx.timer.every(30000, (cx) => { if (window()?.visible && agents().length) cx.notify(); });
+    this.tasks.start(cx);
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -338,6 +343,9 @@ export default class Agents extends View {
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
+    // A kept helper is an agent too: its task count, as on an agent's row.
+    const agent = this.byAddress?.get(k.address);
+    const chip = agent ? this.taskView.chip(t, agent, this.tasks.get(k.address)) : null;
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(28)
@@ -355,6 +363,7 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(this.hidden && (k.name || k.template) ? alias.label(k.name || k.template, k.program?.name) : k.name || k.template || k.program?.name || k.address))
+      .when(Boolean(chip), (el) => el.child(chip))
       .child(this.status(t, { status: st }, compact));
   }
 
@@ -389,6 +398,8 @@ export default class Agents extends View {
     // A marked idle agent reads as done from here on: its dot, its section, its place.
     let list = raw.map((a) => (a.status === "idle" && unread[a.address] ? { ...a, status: "done", unread: true } : a));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
+    // Agents by address: a kept helper (one with a pane) is drawn by subRow() with its tasks.
+    this.byAddress = new Map(list.map((a) => [a.address, a]));
     const all = terminals();
     this.migratePins(all);
     const shown = focused()?.agent;
@@ -428,8 +439,15 @@ export default class Agents extends View {
       const subs = collapsed ? [] : this.tree(all, a.address);
       const helpers = helpersOf(a, subs);
       const r = row(a, i, subs, helpers);
-      if (helpers.folded) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      // Its tasks between the row and its helpers (tasks.js).
+      const tasks = collapsed ? [] : this.taskView.rows(t, a, this.tasks.get(a.address), { indent: 8, hidden });
+      if (helpers.folded) return [r, ...tasks];
+      return [r, ...tasks, ...subs.flatMap((s) => {
+        // A kept helper's tasks under it, lined up with its icon (28 px in, 13 px a tree line).
+        const agent = this.byAddress.get(s.t.address);
+        const own = agent ? this.taskView.rows(t, agent, this.tasks.get(s.t.address), { indent: 28 + 13 * s.lines.length, hidden }) : [];
+        return [this.subRow(t, s, shown, byPriority), ...own];
+      })];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one. Forced open by a
@@ -569,6 +587,7 @@ export default class Agents extends View {
       const shownMore = hidden && more ? alias.label(more, a.program?.name) : more;
       const shownMachine = hidden && machine ? alias.machine(machine) : machine;
       const tip = [hidden ? alias.project(a.space_name || "") : a.space_name, shownMore, shownMachine].filter(Boolean).join(" · ");
+      const chip = this.taskView.chip(t, a, this.tasks.get(a.address));
       return h_flex()
         .id(`ag-${a.address}`)
         .h(30)
@@ -595,6 +614,7 @@ export default class Agents extends View {
           .child(div().min_w(0).max_w(full && more ? 112 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(shownName))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${shownMore}`))))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(shownMachine)))
+        .when(Boolean(chip), el => el.child(chip))
         .when(subs.length > 0, el => el.child(fold(a, subs, helpers)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered === a.address && closable, el => el.child(close))
