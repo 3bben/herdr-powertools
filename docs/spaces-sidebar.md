@@ -30,6 +30,8 @@ Right-click a running local DDEV project for **Open site** and **Open Mailpit**.
 
 In the Power Tools layout, **Settings → Look → Agents** chooses where agents are listed. **Separate list**, the default, keeps the [Agents list](unread-agents.md) under the spaces. **Under their spaces** drops that list and shows each space's agents right under it, each followed by its helpers.
 
+![The Spaces sidebar shows agents and a helper under their spaces. The Power Tools options show Under their spaces selected.](images/agents-under-spaces.webp)
+
 An agent's row works as it does in the Agents list. Click it to go to the agent, and click its ring or dot to mark it unread or read. Hover it to pin it or, for an idle agent, close it. Right-click it for the same actions, with the key that marks the agent you're looking at. A pinned agent goes first among its space's agents. Click the agent's icon or the chevron on its row to fold its helpers. The **Helpers** option sets how they start, and your own folds are kept in both modes.
 
 To fold a space's agents, click the chevron at the end of its row: it shows while the pointer is on the row, and stays while the agents are folded. The space's number still counts them, in the color of the most urgent one. The sidebar remembers which spaces are folded. `agent.next`, `agent.prev` and `agent.select:N` follow the order drawn: spaces from top to bottom, folded ones included, and pinned agents first within each space. On the rail, each space keeps its mark and its status glyph, and there are no agent rows.

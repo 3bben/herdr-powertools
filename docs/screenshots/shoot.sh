@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings panes providers
+#   diff images editor guides split files search goto git sidebar stats agents window usage review history ci tools spotify settings panes providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -196,6 +196,38 @@ s_stats() {
   h layout.show '{"id":"agents"}'
 }
 
+# The Agents option and a live helper under the first agent. Restore the demo's settings and
+# end the helper before taking the pictures that use the separate Agents list.
+s_agents() (
+  local helper=""
+  cp "$A/settings.json" "$DEMO/before-agents.json" || exit 1
+  trap '
+    if [ -n "$helper" ]; then hc kill "$helper" >/dev/null; fi
+    cp "$DEMO/before-agents.json" "$A/settings.json"
+    nap 1
+  ' EXIT
+  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'
+  h layout.resize '{"id":"sidebar","px":290}'; widget_grown
+  h pane.focus "{\"terminal\":\"$TERM1\"}"
+  req "$(folders_json)" 3
+  py - "$A/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+with open(p) as f: settings = json.load(f)
+settings["layouts"]["herdr-powertools"]["agents"] = "spaces"
+with open(p, "w") as f: json.dump(settings, f, indent=2)
+PY
+  zoom 1.5
+  h app.settings --section look
+  shot agents-option
+  h overlay.close
+  helper=$(hc run --bg --json --no-notify --parent "$TERM1" --cwd "$R" --name test-runner -- \
+    "$DEMO/agents/run.sh" codex working "Run tests" "$DEMO/agents/herdr-codex.txt" |
+    py -c 'import json, sys; print(json.load(sys.stdin)["address"])') || exit 1
+  zoom 2
+  shot agents-under-spaces
+)
+
 # The whole window, with its names shown and hidden.
 s_window() {
   zoom 1.3; h layout.show '{"id":"sidebar"}'; h layout.resize '{"id":"sidebar","px":290}'; h layout.show '{"id":"panel"}'
@@ -359,7 +391,7 @@ s_providers() {
   req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings panes providers)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats agents window usage review history ci tools spotify settings panes providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

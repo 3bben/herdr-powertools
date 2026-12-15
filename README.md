@@ -39,7 +39,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 
 The `herdr-powertools` layout puts Editor, Files, Search and Git together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](docs/screenshots/README.md).
 
-Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine stats, Agent Usage or Docker and DDEV in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** keeps pane gaps, the sidebar button, space marks and helper display.
+Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine stats, Agent Usage or Docker and DDEV in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** controls pane gaps, the sidebar button, space marks and how agents and helpers appear.
 
 ## The tour
 
@@ -61,7 +61,7 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 ![The Spaces sidebar with its folders open, and the same folders folded to their counts](docs/images/spaces-sidebar.webp)
 
-- **Agents on the avatar:** a number counts a space's agents, in the color of the most urgent one.
+- **Agents.** The number on each space counts its agents. Its color shows when an agent or helper needs you. Choose **Settings → Look → Agents** to [show agents under their spaces](docs/spaces-sidebar.md#agents-under-their-spaces) or keep the separate list.
 - **Containers on the row:** a button starts and stops the project's DDEV or Docker Compose containers. Right-click a running local DDEV project to open its site, Mailpit or Adminer when available.
 - **The order is real:** `space.next` and `space.prev` follow what is drawn.
 
@@ -75,11 +75,11 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 
 ### Mark Agents Unread
 
-**Mark an agent as unread.** Click the ring on an idle agent's row and it goes back under Done, until you come back to it or it starts working again.
+**Mark an agent as unread.** Click the ring on an idle agent’s row to give it a done dot until you return or it starts working again. In the priority list it also moves under Done.
 
 ![The Agents list before and after an idle agent is marked unread: it moves from Idle to Done](docs/images/unread-agents.webp)
 
-**What each agent is doing.** OMP, Claude Code and Codex show their task lists for the agent you're looking at and any agent that needs your attention. Lists longer than eight lines start folded. Other working agents show just their current task.
+**What each agent is doing.** In the separate Agents list, OMP, Claude Code and Codex show their task lists for the agent you're looking at and any agent that needs your attention. Lists longer than eight lines start folded. Other working agents show just their current task.
 
 <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents, in the order drawn. [Everything about unread agents](docs/unread-agents.md)
 
