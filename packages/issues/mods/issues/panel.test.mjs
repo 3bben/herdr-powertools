@@ -36,6 +36,39 @@ test("a new folder is read on the next draw, and an unchanged one isn't read aga
   assert.equal(p.panel.repo, "me/b");
 });
 
+test("one refresh after a remote change updates the checkout's folders on that machine", async () => {
+  const p = await open({ roots: { "/a/src": "/a", "/a/new": "/a" }, issues: [node(1)] });
+  const visit = async (folder, machine = null) => {
+    Object.assign(app, { folder, machine });
+    await p.draw();
+  };
+  await visit("/a/src");
+  await visit("/a/src", "other");
+  await visit("/a");
+  app.repos["/a"] = "me/b";
+  app.issues = [node(2)];
+  p.panel.refresh(p.cx, true); await settle();
+  for (const folder of ["/a/src", "/a/new"]) {
+    await visit(folder);
+    assert.equal(p.panel.repo, "me/b");
+    assert.equal(p.panel.issues[0].number, 2);
+  }
+  await visit("/a/src", "other");
+  assert.equal(p.panel.repo, "me/a");
+  assert.equal(p.panel.issues[0].number, 1);
+});
+
+test("removing a remote and refreshing clears the checkout's other folders", async () => {
+  const p = await open({ roots: { "/a/src": "/a" } });
+  app.folder = "/a/src"; await p.draw();
+  const run = app.exec;
+  app.exec = (cmd, args, o) => args[0] === "repo" ? { code: 1, stdout: "", stderr: "no git remotes" } : run(cmd, args, o);
+  p.panel.refresh(p.cx, true); await settle();
+  app.folder = "/a"; await p.draw();
+  assert.equal(p.panel.repo, null);
+  assert.match(p.panel.error, /no remote/);
+});
+
 test("shown again in the same folder, it reads only when the issues are old", async () => {
   for (const [age, want] of [[0, 0], [6 * 60 * 1000, 1]]) {
     const p = await open();
