@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const key = "powertools.features";
 const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
@@ -82,6 +82,26 @@ test("late manifest replies do not show disabled blocks", async () => {
   h.values[key] = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, issues: false };
   await pending;
   assert.deepEqual(h.calls, []);
+});
+
+test("a live layout update adds Issues after the status mod has checked the old layout", async () => {
+  const h = setup(async () => "{}");
+  const owner = {}, { cx, settle } = events();
+  const old = structuredClone(layout);
+  const body = h.find(old, "panel-body");
+  body.children = body.children.filter(child => child.id !== "issues");
+  h.host.layout = () => old;
+  h.values[key] = { machine_stats: false, database_explorer: false, agent_usage: false, spotify_mini: false };
+  h.followBlocks(owner, cx);
+  await settle();
+  assert.deepEqual(h.calls, []);
+
+  h.host.layout = () => layout;
+  h.followBlocks(owner, cx);
+  await settle();
+  h.followBlocks(owner, cx);
+  await settle();
+  assert.deepEqual(h.calls, [["layout.show", "issues"]]);
 });
 
 test("watch only for missing enabled packages, and release the watch on disable", async () => {
