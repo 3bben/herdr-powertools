@@ -7,9 +7,20 @@ The title becomes the commit message. See CONTRIBUTING.md.
 
 <!-- What the person sees change, and the problem it solves. Link the issue, if there is one. -->
 
+## AI usage
+
+<!--
+AI-assisted contributions are welcome.
+
+If you used AI, name the tools and briefly describe what
+they helped with. Otherwise, write "None".
+
+Routine autocomplete and spelling corrections don't count.
+-->
+
 ## How it was tested
 
-<!-- What you tried by hand in Herdr, and which tests you ran. Say also what you could not test. -->
+<!-- What you tried by hand in Herdr, which tests you ran, and what you could not test. List the agent's checks separately, if any. -->
 
 - Operating system:
 - Herdr version (`herdr-app --version`):
@@ -17,6 +28,7 @@ The title becomes the commit message. See CONTRIBUTING.md.
 
 ## Checklist
 
+- [ ] I have reviewed and understand all changes, including any AI-generated code.
 - [ ] I tried the change in Herdr myself.
 - [ ] `herdr-app check` passes for each mod I changed.
 - [ ] The feature's page in `docs/` and the mod's notes in `docs/agents/` say what the mod does now.

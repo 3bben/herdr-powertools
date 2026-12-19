@@ -57,11 +57,24 @@ Every pull request also gets the tests, the shared helpers check and the gallery
 - **The README** only when its few lines about the feature are no longer true.
 - **Not the pictures.** The screenshots in `docs/images/` are taken in a sandbox with their own scripts. If your change alters how a mod looks, say so in the pull request, and the maintainer retakes them.
 
-## Working with a coding agent
+## Working with AI
 
-Contributions written with a coding agent are welcome. Claude Code and Codex read [AGENTS.md](AGENTS.md) by themselves; make sure your agent also reads the notes of the mod it changes.
+AI-assisted contributions are welcome. We use AI tools ourselves.
 
-You answer for what you send. Read the diff, try the change in Herdr yourself, and report what you tested, not what the agent says it tested.
+If you used AI to write or substantially change code, tests or documentation, please disclose it in your pull request. Name the tools you used and briefly explain what they helped with.
+
+For example, “I used Codex to implement the feature and Claude Code to write regression tests.”
+
+Routine autocomplete and spelling corrections don't need disclosure.
+
+You're responsible for everything you submit.
+
+- Read and understand the entire diff.
+- Be ready to explain your implementation choices and respond to review feedback.
+- Try the change in Herdr yourself.
+- Clearly distinguish what you tested yourself from what an agent tested.
+
+Claude Code and Codex read [AGENTS.md](AGENTS.md) automatically. Make sure your agent also reads the notes for each mod it changes.
 
 ## Open the pull request
 
