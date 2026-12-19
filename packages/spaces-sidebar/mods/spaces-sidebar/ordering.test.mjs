@@ -44,6 +44,7 @@ function setup({ root, projects = {}, live, panes: paneList = () => [] }) {
     panel.shown = new Set(live.map(s => s.id));
   };
   syncGit();
+  panel.unsure = new Set();
   panel.born = {};
   panel.lastKey = {};
   panel.readySince = {};

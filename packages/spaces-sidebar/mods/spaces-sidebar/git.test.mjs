@@ -9,7 +9,7 @@ import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 const source = name => new URL(name, import.meta.url);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function sidebar(folders, exec) {
+function sidebar(folders, exec, model = {}) {
   const spaces = folders.map((folder, i) => ({ id: String(i), folder, tabs: [{ id: i }] }));
   const panes = spaces.map((_, i) => ({ tab: i, pane: i, terminal: "t" + i, program: { agent: true }, status: "working" }));
   const machines = [{ name: null, layout: "ready" }];
@@ -23,10 +23,15 @@ function sidebar(folders, exec) {
   const host = { exec, window: () => win, settings: () => ({ wsl: win.wsl }) };
   const { sh, needsGit } = functionsFrom(source("sh.js"), host, ["sh", "needsGit"]);
   const panel = view(source("main.js"), {
-    ...host, sh, needsGit, Date: { now: () => now }, model: {}, props: () => null,
+    ...host, sh, needsGit, Date: { now: () => now }, model, props: () => null,
     ScrollHandle: { new() {} }, UnderSpaces: class { start() {} }, checking: () => false,
     nextCommand: () => new Promise(() => {}), stacks: { enabled: () => false },
     spaces: () => spaces, panes: () => panes, machines: () => machines,
+    home: () => "/",
+    run(command, { id, index }) {
+      assert.equal(command, "space.move");
+      spaces.splice(index - 1, 0, spaces.splice(spaces.findIndex(s => s.id === id), 1)[0]);
+    },
     watchFolder: path => {
       const watch = new Promise(resolve => watches.set(path, resolve));
       watch.cancel = () => watches.delete(path);
@@ -43,6 +48,48 @@ const key = (cwd, on = null) => JSON.stringify([on, cwd]);
 const ok = stdout => ({ code: 0, stdout, stderr: "" });
 const answer = (cwd, branch = "main", common = cwd + "/.git") =>
   ok([cwd, common, "refs/heads/" + branch, "0\t0"].map(value => value + "\n").join("\0"));
+
+function savedFolders() {
+  const shared = { "space.folders": {
+    root: ["1", ...["directory", "repository", "chosen"].map(id => ({ id, name: id, on: null, spaces: [] }))],
+    projects: { ["dir:" + key("/repo")]: "directory", ["repo:" + key("/repo/.git")]: "repository" },
+  } };
+  return functionsFrom(source("model.js"), {
+    shared: k => shared[k], setShared: (k, value) => { shared[k] = value; },
+  }, ["load", "save", "subfolders", "parentOf", "has", "admit", "moveSpace", "file",
+    "folder", "folders", "folderOf", "prune", "machineOf"]);
+}
+
+test("after a failed first read the retry chooses the saved folder unless the user already filed the space", async () => {
+  for (const result of ["repository", "directory", "chosen"]) {
+    const model = savedFolders();
+    let attempts = 0, finish;
+    const { tick, panel, spaces } = sidebar(["/repo", "/other"], (_, args, { cwd }) => {
+      if (cwd !== "/repo") return answer(cwd);
+      if (++attempts === 1) throw new Error("temporarily unavailable");
+      return new Promise(resolve => { finish = resolve; });
+    }, model);
+    panel.shown.delete("0");
+    tick();
+    await flush();
+    panel.arrange();
+    assert.ok(panel.shown.has("0"));
+    assert.deepEqual(spaces.map(s => s.id), ["1", "0"]);
+    assert.equal(model.has(panel.tree, "0"), false);
+    assert.equal(panel.keys["0"], null);
+    tick(61000);
+    panel.arrange();
+    assert.equal(model.has(panel.tree, "0"), false);
+    if (result === "chosen") panel.drop({ kind: "space", id: "0" }, { on: "folder", id: "chosen", pos: "into" });
+    finish(result === "directory" ? { code: 1, stderr: "fatal: not a git repository" } : answer("/repo"));
+    await flush();
+    panel.arrange();
+    assert.equal(model.folderOf(panel.tree, "0").id, result);
+    assert.equal(panel.tree.projects["dir:" + key("/repo")], "directory");
+    assert.equal(panel.tree.projects["repo:" + key("/repo/.git")], "repository");
+    assert.equal(attempts, 2);
+  }
+});
 
 test("the 250 ms timer leaves five slow initial checks alone", async () => {
   // With two pairs of commands taking 160 ms each, the second tick used to

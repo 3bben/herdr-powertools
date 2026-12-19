@@ -567,10 +567,10 @@ export default class Spaces extends View {
     const [on, cwd] = JSON.parse(key);
     const first = !(key in this.checked);
     this.checked[key] = null;
-    this.unsure.delete(key);
     try {
       const r = await gitState(cwd, on);
       if (!(key in this.checked)) return;
+      this.unsure.delete(key);
       if (r.code !== 0) {
         // Only Git's own "no" is remembered as no repo.
         if (!/not a git repository/i.test(r.stderr)) throw new Error(r.stderr);
@@ -592,8 +592,8 @@ export default class Spaces extends View {
       if (!on) this.watch(repo, cx);
     } catch {
       if (!(key in this.checked)) return;
-      // Couldn't ask (the machine is away): keep what it showed, look again later.
-      this.git[key] ??= null;
+      // Keep any previous answer. A failed first read leaves the project
+      // unknown until a retry succeeds, including while that retry runs.
       this.unsure.add(key);
     }
   }
@@ -668,9 +668,11 @@ export default class Spaces extends View {
     // file it using a result left by a previous occupant of the folder.
     const list = sp.map((w, i) => {
       const { key } = loc(w);
-      const known = this.at[w.id] === key && key in this.git;
-      if (!this.shown.has(w.id) && (known || now - (this.born[w.id] ??= now) > 1500)) this.shown.add(w.id);
-      return { w, i, known, g: known ? this.git[key] : null };
+      const current = this.at[w.id] === key;
+      const known = current && key in this.git;
+      const failed = current && !known && this.unsure.has(key);
+      if (!this.shown.has(w.id) && (known || failed || now - (this.born[w.id] ??= now) > 1500)) this.shown.add(w.id);
+      return { w, i, known, failed, g: known ? this.git[key] : null };
     });
     const byId = new Map(list.map((r) => [r.w.id, r]));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
@@ -688,7 +690,7 @@ export default class Spaces extends View {
     // their project was filed, else last.
     this.unplaced = false;
     for (const r of list) {
-      if (model.has(m, r.w.id)) continue;
+      if (model.has(m, r.w.id) || r.failed) continue;
       if (!r.known) {
         if (now - (this.born[r.w.id] ??= now) <= 1500) {
           this.unplaced = true;
@@ -793,7 +795,9 @@ export default class Spaces extends View {
       const own = list.filter((r) => (r.w.machine ?? null) === on);
       const have = own.map((r) => r.w.id);
       const want = flat.filter((r) => (r.w.machine ?? null) === on).map((r) => r.w.id);
-      const settled = readySet.has(mk) && own.every((r) => model.has(m, r.w.id) && (!loc(r.w).cwd || r.known));
+      // A failed first check can leave a space at the end for a minute or
+      // longer. Keep the machine's order usable without saving a guess.
+      const settled = readySet.has(mk) && own.every((r) => r.failed || (model.has(m, r.w.id) && (!loc(r.w).cwd || r.known)));
       const last = this.targets.get(mk);
       let changed = false;
       if (settled) {
