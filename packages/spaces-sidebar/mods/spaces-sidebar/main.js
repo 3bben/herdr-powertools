@@ -109,6 +109,9 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// The Git state switch (shared `powertools.features`, `space_git`, on unless false). Off: no Git reads
+// and no repo watches; every place counts as no repo (see `noGit()`).
+const gitEnabled = () => (shared("powertools.features") ?? {}).space_git !== false;
 // Containers: each machine's stack lists and a project folder's stack files are polled at separate
 // intervals while Herdr is in front (stacks.js).
 const STACK_POLL = 15000;
@@ -225,6 +228,7 @@ export default class Spaces extends View {
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its place's key at the last look
     this.watching = new Map(); // local repos' pending folder watches
+    this.gitOff = false; // Off was seen (a visible tick, a read, a watch or a queue) since the last On tick
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
@@ -233,6 +237,7 @@ export default class Spaces extends View {
     this.over = null; // where it would land: { on: "space" | "folder" | "end", id?, folder?, pos? }
     this.keys = {}; // space -> what its place is remembered by (projectKey)
     this.lastKey = {}; // space -> its key the last time its git was known
+    this.lastAt = {}; // space -> its place's key at that time
     this.readySince = {}; // machine -> since when its layout has been readable
     this.unplaced = false; // a space is waiting for its git before it's put in the folders
     this.targets = new Map(); // machine ("" here) -> JSON of its space ids as last settled in the sidebar
@@ -267,6 +272,7 @@ export default class Spaces extends View {
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => {
       if (window()?.visible) this.checkNew(cx);
+      else if (!gitEnabled()) this.stopGit(); // switched off while hidden: no idle watch is kept
       else if (this.pending.size) this.refreshGit([], cx); // existing watches still fire while hidden
     });
   }
@@ -275,8 +281,12 @@ export default class Spaces extends View {
     const now = Date.now();
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
-    const due = this.due(now, sp, panes());
-    if (due.size || this.pending.size) this.refreshGit(due, cx);
+    if (gitEnabled()) {
+      // Back on: every place is read again, which also starts its repo's watch.
+      if (this.gitOff) [this.gitOff, this.git, this.checked] = [false, {}, {}];
+      const due = this.due(now, sp, panes());
+      if (due.size || this.pending.size) this.refreshGit(due, cx);
+    } else if (this.noGit(sp, panes())) this.gitChanged = true;
     if (this.gitChanged || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now) || this.unplaced) cx.notify();
     this.gitChanged = false;
   }
@@ -343,6 +353,41 @@ export default class Spaces extends View {
   sameRepo(key, keys) {
     const repo = this.git[key]?.repo;
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
+  }
+
+  // Off, seen by any tick (visible or hidden): cancel the repo watches, drop queued reads and forget
+  // what was read, so a read under way drops its answer.
+  stopGit() {
+    this.gitOff = true;
+    for (const pending of this.watching.values()) pending.cancel();
+    this.watching.clear();
+    this.pending.clear();
+    this.unsure.clear();
+    this.checked = {};
+  }
+
+  // Git state switched off, on each visible tick: cancel the repo watches, drop queued reads and
+  // forget what was read, so a read still under way finds its place gone and drops its answer
+  // (`check()`). Take each place as no repo (null), as for a folder outside Git, and keep `at`
+  // current, so `arrange()` counts the places as known: the order settles, new spaces are placed at
+  // once and a cd into a filed project still joins its folder, all by folder. Never leave a place
+  // out of `git` while off: an unknown place holds placement back. Returns whether anything
+  // changed, a space's place included, so a cd is filed without waiting for another redraw.
+  noGit(sp, ps) {
+    this.stopGit();
+    const { locations } = spaceLocations(sp, ps);
+    const before = this.at, at = {}, git = {};
+    for (const s of sp) {
+      const loc = locations.get(s.id);
+      at[s.id] = loc.key;
+      if (loc.cwd) git[loc.key] = null;
+    }
+    this.at = at;
+    const moved = sp.some((s) => before[s.id] !== at[s.id]);
+    const keys = Object.keys(git);
+    if (!moved && keys.length === Object.keys(this.git).length && keys.every((k) => this.git[k] === null)) return false;
+    this.git = git;
+    return true;
   }
 
   // A space's project folder: its repo's top, else where it is. `loc`: its spaceLocations() entry.
@@ -537,6 +582,12 @@ export default class Spaces extends View {
   // Fill free slots without waiting for the slowest place. A change during
   // a read stays pending until that particular place is free again.
   refreshGit(keys, cx) {
+    // Off: a watch that fired or a read that finished queues nothing more.
+    if (!gitEnabled()) {
+      this.gitOff = true;
+      this.pending.clear();
+      return;
+    }
     for (const k of keys) this.pending.add(k);
     for (const key of this.pending) {
       if (this.checking.size >= AT_ONCE) break;
@@ -570,6 +621,13 @@ export default class Spaces extends View {
     try {
       const r = await gitState(cwd, on);
       if (!(key in this.checked)) return;
+      // The switch went off meanwhile, maybe while hidden (no `noGit()` tick yet): record nothing,
+      // start no watch, and leave the place unread so that switching back on reads it again.
+      if (!gitEnabled()) {
+        this.gitOff = true;
+        delete this.checked[key];
+        return;
+      }
       this.unsure.delete(key);
       if (r.code !== 0) {
         // Only Git's own "no" is remembered as no repo.
@@ -592,6 +650,11 @@ export default class Spaces extends View {
       if (!on) this.watch(repo, cx);
     } catch {
       if (!(key in this.checked)) return;
+      if (!gitEnabled()) {
+        this.gitOff = true;
+        delete this.checked[key];
+        return;
+      }
       // Keep any previous answer. A failed first read leaves the project
       // unknown until a retry succeeds, including while that retry runs.
       this.unsure.add(key);
@@ -608,6 +671,10 @@ export default class Spaces extends View {
         for (;;) {
           await current;
           if (this.watching.get(repo) !== current) return;
+          if (!gitEnabled()) {
+            this.gitOff = true;
+            break;
+          }
           const mine = JSON.stringify([null, repo]);
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
           if (!keys.length) break;
@@ -704,16 +771,27 @@ export default class Spaces extends View {
       if (!main || !model.moveSpace(m, r.w.id, { folder: model.folderOf(m, main.w.id)?.id ?? null, after: main.w.id })) model.admit(m, r.w.id, keys[r.w.id]);
     }
     // A loose space that went into a filed project (a cd) joins that project's folder. Only a change
-    // seen while this runs counts: after a restart, spaces stay where they were left.
-    const last = {};
+    // seen while this runs counts: after a restart, spaces stay where they were left. And only when
+    // the space's folder changed: the Git state switch, or a folder becoming a repo, changes what
+    // names the project without a cd, and must not undo a move the person made. The switch changes
+    // every key from one naming to the other, so after it flips the sidebar starts over as after a
+    // restart: a key recorded under the other naming is never compared with a new one.
+    const off = this.gitOff === true; // as the last tick applied it
+    const flipped = this.placedOff !== undefined && this.placedOff !== off;
+    this.placedOff = off;
+    const last = {}, lastAt = {};
+    const wasKey = flipped ? {} : this.lastKey, wasAt = flipped ? {} : this.lastAt ?? {};
     for (const r of list) {
-      const id = r.w.id, before = this.lastKey[id];
+      const id = r.w.id, before = wasKey[id], where = loc(r.w).key;
       last[id] = r.known ? keys[id] : before;
+      lastAt[id] = r.known ? where : wasAt[id];
       if (!r.known || before === undefined || !keys[id] || keys[id] === before) continue;
+      if (wasAt[id] === where) continue;
       const f = model.folder(m, m.projects[keys[id]]);
       if (f && m.root.includes(id) && !nested(r)) model.moveSpace(m, id, { folder: f.id });
     }
     this.lastKey = last;
+    this.lastAt = lastAt;
     // A filed space keeps its project remembered there, also when what names the project changes
     // (its folder becomes a repo).
     for (const f of model.folders(m)) for (const id of f.spaces) {
