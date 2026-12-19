@@ -56,9 +56,17 @@ Click the arrow at the end of a space’s row to hide or show its agents. The ar
 
 In a layout of your own, add the same `agents` option with its `set`, and keep a block of `mark-agents-unread` in it: in **Under their spaces**, that block is 0 px tall and draws nothing, but it still takes the unread key, settles the marks and writes the pins.
 
+## Git updates
+
+Spaces in the same folder on the same machine share a Git check. Each worktree keeps its own branch and counts. A linked worktree appears under its main checkout when both are open.
+
+The sidebar checks new folders and checks again when a machine reconnects. It watches local repositories for changes. On any machine, it refreshes when it sees a command or agent finish. A short command can start and finish between checks. On a remote machine, there’s no file watch to catch that change.
+
+While Herdr is in front, the sidebar checks known repositories and retries folders where Git couldn’t answer. It waits about a minute after each check finishes and skips folded machines and folders Git confirmed were outside a repository.
+
 ## Placement and order
 
-Placement survives restarts. It is also remembered by project (the repo, else the folder), so the next space opened on a filed project lands in the same folder.
+Placement survives restarts. It is also remembered by project (the repo, else the folder), so the next space opened on a filed project lands in the same folder. If Git is slow, a new space can appear at the end of the list while the sidebar works out which folder it belongs in.
 
 The real order of spaces follows the sidebar, so `space.next`, `space.prev` and `space.select:N` match what is drawn. With Herdr open on two computers, each screen keeps its own sidebar order and moves only the spaces whose place changed in it: on the other screen, the keys can then follow an order it does not draw.
 

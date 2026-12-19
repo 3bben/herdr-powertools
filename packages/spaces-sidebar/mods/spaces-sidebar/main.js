@@ -24,6 +24,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
 import * as model from "./model.js";
+import { needsGit, sh } from "./sh.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
@@ -104,7 +105,7 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-// Places looked at together (two git runs each). All at once, a few hundred spaces
+// Places looked at together. All at once, a few hundred spaces
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
@@ -113,12 +114,50 @@ const AT_ONCE = 6;
 const STACK_POLL = 15000;
 const STACK_FIND = 300000;
 
-// Both runs, finished: a place isn't done while one of its runs still holds a slot.
-async function both(a, b) {
-  const done = await Promise.allSettled([a, b]);
-  const failed = done.find((d) => d.status === "rejected");
-  if (failed) throw failed.reason;
-  return done.map((d) => d.value);
+// Read refs without scanning the worktree or waking the index watch. Stream
+// paths straight from Git with NUL separators. Command substitution would
+// eat trailing newlines in a folder's name.
+const GIT_STATE = `export LC_ALL=C
+git rev-parse --path-format=absolute --show-toplevel || exit 1
+printf '\\0'
+git rev-parse --path-format=absolute --git-common-dir || exit 1
+printf '\\0'
+git symbolic-ref -q HEAD || [ "$?" = 1 ] || exit 1
+printf '\\0'
+git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'`;
+
+// Four sequential reads, each previously allowed 30 seconds. On a remote
+// machine the core stops the whole process group. Herdr 0.1.21 only kills
+// the direct child locally. Let timeout signal the group five seconds earlier.
+// Use TERM first. Ubuntu's uutils 0.10 sends KILL only to the immediate child.
+const GIT_SECONDS = 4 * 30;
+const LOCAL_GIT = 'exec timeout --kill-after 2 "$1" sh -c "$2"';
+
+async function gitState(cwd, on) {
+  // Windows' timeout.exe waits for input. Use direct Git there, including
+  // on remote Windows. WSL runs Linux commands.
+  const remoteWindows = on && /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(cwd);
+  if (!remoteWindows && !needsGit(on)) {
+    try {
+      if (on) return await sh(["-c", GIT_STATE], { cwd, on, timeout: GIT_SECONDS * 1000 });
+      const r = await sh(["-c", LOCAL_GIT, "spaces-git", String(GIT_SECONDS), GIT_STATE],
+        { cwd, on, timeout: (GIT_SECONDS + 5) * 1000 });
+      // Missing or incompatible timeout utility. Never repeat a timed-out read.
+      const unavailable = [125, 126, 127].includes(r.code) || (r.code === 1 && /^timeout:/.test(r.stderr));
+      if (!unavailable) return r;
+    } catch (e) {
+      if (!/cannot (?:start|run) (?:(?:[a-z]:)?[\\/].*[\\/])?sh(?:\.exe)?:/i.test(String(e))) throw e;
+    }
+  }
+  const git = (...args) => exec("git", args, { cwd, on });
+  const top = await git("rev-parse", "--path-format=absolute", "--show-toplevel");
+  if (top.code !== 0) return top;
+  const common = await git("rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (common.code !== 0) return common;
+  const branch = await git("symbolic-ref", "-q", "HEAD");
+  if (branch.code !== 0 && branch.code !== 1) return branch;
+  const counts = await git("rev-list", "--left-right", "--count", "HEAD...@{upstream}");
+  return { code: 0, stdout: [top.stdout, common.stdout, branch.stdout, counts.code === 0 ? counts.stdout : "0 0"].join("\0") };
 }
 
 // A mark set on another, with a 1 px ring in the row's color around it (the selected row's color is
@@ -177,9 +216,11 @@ export default class Spaces extends View {
       return;
     }
     this.git = {}; // a place's key (spaceLocations) -> { name, branch, ahead, behind, repo, top, linked }, null: not a repo
-    this.checked = {}; // a place's key -> when it was last looked at
+    this.checked = {}; // place -> completion time, null during a read, absent if abandoned
     this.unsure = new Set(); // places' keys git couldn't answer for (a machine away)
     this.pending = new Set(); // places' keys to look at next
+    this.checking = new Map(); // place being read -> has a visible tick passed since it started?
+    this.gitChanged = false;
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its place's key at the last look
@@ -224,7 +265,10 @@ export default class Spaces extends View {
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
     this.syncStacks(cx);
     // Refresh only when the refs could have changed (see `due`).
-    cx.timer.every(250, (cx) => { if (window()?.visible) this.checkNew(cx); });
+    cx.timer.every(250, (cx) => {
+      if (window()?.visible) this.checkNew(cx);
+      else if (this.pending.size) this.refreshGit([], cx); // existing watches still fire while hidden
+    });
   }
 
   checkNew(cx) {
@@ -232,8 +276,9 @@ export default class Spaces extends View {
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
-    if (due.size) this.refreshGit(due, cx);
-    if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now) || this.unplaced) cx.notify();
+    if (due.size || this.pending.size) this.refreshGit(due, cx);
+    if (this.gitChanged || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now) || this.unplaced) cx.notify();
+    this.gitChanged = false;
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -244,22 +289,32 @@ export default class Spaces extends View {
     const { spaceByTab, locations } = spaceLocations(sp, ps);
     const at = {};
     const keys = new Set();
+    const retained = new Set(); // at least one space stayed at this place
     for (const s of sp) {
       const loc = locations.get(s.id);
       at[s.id] = loc.key;
       if (loc.cwd) keys.add(loc.key);
+      if (this.at[s.id] === loc.key) retained.add(loc.key);
     }
-    for (const k of Object.keys(this.git)) if (!keys.has(k)) {
+    for (const k of this.pending) if (!keys.has(k)) this.pending.delete(k);
+    // Drop even an unfinished read when its last space leaves. A different
+    // space can reopen the same folder before the old answer gets back.
+    for (const k of Object.keys(this.checked)) if (!retained.has(k)) {
+      // The command still occupies a slot until it returns.
       delete this.git[k];
       delete this.checked[k];
       this.unsure.delete(k);
     }
+    for (const k of this.checking.keys()) this.checking.set(k, true);
     const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
     for (const [repo, pending] of this.watching) if (!repos.has(JSON.stringify([null, repo]))) {
       this.watching.delete(repo);
       pending.cancel();
     }
-    const due = new Set([...keys].filter((k) => !(k in this.git)));
+    // A move, an observed completion or a reconnect can request another
+    // read while one is underway. A missing or old answer alone can't.
+    const idle = k => !this.pending.has(k) && !this.checking.has(k);
+    const due = new Set([...keys].filter((k) => !(k in this.checked) && !this.pending.has(k)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
     this.at = at;
     const busy = {};
@@ -278,7 +333,7 @@ export default class Spaces extends View {
     if (window()?.active) {
       for (const k of keys) {
         const asks = this.git[k] || this.unsure.has(k);
-        if (asks && !this.folded.has(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
+        if (asks && idle(k) && !this.folded.has(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
       }
     }
     return due;
@@ -479,57 +534,64 @@ export default class Spaces extends View {
     });
   }
 
-  // One look at a time, each place once however often it was asked for meanwhile.
+  // Fill free slots without waiting for the slowest place. A change during
+  // a read stays pending until that particular place is free again.
   refreshGit(keys, cx) {
     for (const k of keys) this.pending.add(k);
-    if (this.refreshing) return;
-    this.refreshing = true;
-    cx.spawn(async (cx) => {
-      while (this.pending.size) {
-        const keys = [...this.pending];
-        this.pending.clear();
-        let next = 0;
-        await Promise.all(Array.from({ length: Math.min(AT_ONCE, keys.length) }, async () => {
-          while (next < keys.length) await this.check(keys[next++], cx);
-        }));
-      }
-      this.refreshing = false;
-      cx.notify();
-    });
+    for (const key of this.pending) {
+      if (this.checking.size >= AT_ONCE) break;
+      if (this.checking.has(key)) continue;
+      this.pending.delete(key);
+      this.checking.set(key, false);
+      cx.spawn(async (cx) => {
+        try { await this.check(key, cx); }
+        finally {
+          this.checking.delete(key);
+          if (key in this.checked) {
+            this.checked[key] = Date.now();
+            this.gitChanged = true;
+          }
+          if (this.pending.size) this.refreshGit([], cx);
+          // Show partial results on the next tick and the last result at once.
+          if (!this.checking.size && this.gitChanged) {
+            this.gitChanged = false;
+            cx.notify();
+          }
+        }
+      });
+    }
   }
 
   // One place's git: branch, ahead/behind, its repo.
   async check(key, cx) {
     const [on, cwd] = JSON.parse(key);
-    this.checked[key] = Date.now();
+    const first = !(key in this.checked);
+    this.checked[key] = null;
     this.unsure.delete(key);
     try {
-      // Ref-only reads avoid scanning the worktree or waking its index watch.
-      // Two reads: a folder name may itself contain a newline.
-      const [r, common] = await both(
-        exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
-        exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
-      );
-      if (r.code !== 0 || common.code !== 0) {
-        // Only git's own "no" is remembered as no repo; anything else is asked again.
-        if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
-          this.unsure.add(key);
-          this.git[key] ??= null;
-        } else this.git[key] = null;
+      const r = await gitState(cwd, on);
+      if (!(key in this.checked)) return;
+      if (r.code !== 0) {
+        // Only Git's own "no" is remembered as no repo.
+        if (!/not a git repository/i.test(r.stderr)) throw new Error(r.stderr);
+        // A negative gets neither a watch nor a fallback poll. Confirm a
+        // delayed first negative once before filing spaces by directory.
+        if (first && this.checking.get(key)) {
+          this.pending.add(key);
+          return;
+        }
+        this.git[key] = null;
         return;
       }
-      // The repo's own .git folder names it; a worktree's top differs from it.
-      const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
-      const [branch, counts] = await both(
-        exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
-        exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
-      );
-      const name = repoName(repo);
-      const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
-      this.git[key] = info;
+      const fields = r.stdout.split("\0");
+      const [top, repo, head, counts] = fields.map(field => field.replace(/\n$/, ""));
+      if (fields.length !== 4 || !top || !repo || !/^\d+\s+\d+$/.test(counts)) throw new Error("Incomplete Git state");
+      const branch = head ? head.replace(/^refs\/heads\//, "") : "(detached)";
+      const [ahead, behind] = counts.split(/\s+/).map(Number);
+      this.git[key] = { name: repoName(repo), branch, ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
       if (!on) this.watch(repo, cx);
     } catch {
+      if (!(key in this.checked)) return;
       // Couldn't ask (the machine is away): keep what it showed, look again later.
       this.git[key] ??= null;
       this.unsure.add(key);
@@ -549,7 +611,8 @@ export default class Spaces extends View {
           const mine = JSON.stringify([null, repo]);
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
           if (!keys.length) break;
-          this.refreshGit(keys, cx);
+          // A completion noticed before the worker starts can share this read.
+          for (const key of keys) this.pending.add(key);
           current = watchFolder(repo);
           this.watching.set(repo, current);
         }
@@ -601,14 +664,19 @@ export default class Spaces extends View {
     const sp = spaces(), now = Date.now();
     const { locations } = spaceLocations(sp, panes());
     const loc = (w) => locations.get(w.id);
-    const ready = (w) => this.shown.has(w.id) || loc(w).key in this.git || now - (this.born[w.id] ??= now) > 1500;
-    for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[loc(w).key] ?? null }));
+    // A render can see a new space or a cd before the timer does. Never
+    // file it using a result left by a previous occupant of the folder.
+    const list = sp.map((w, i) => {
+      const { key } = loc(w);
+      const known = this.at[w.id] === key && key in this.git;
+      if (!this.shown.has(w.id) && (known || now - (this.born[w.id] ??= now) > 1500)) this.shown.add(w.id);
+      return { w, i, known, g: known ? this.git[key] : null };
+    });
     const byId = new Map(list.map((r) => [r.w.id, r]));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => Boolean(r.g?.linked && mains.has(r.g.repo));
     const keys = {};
-    for (const r of list) keys[r.w.id] = this.projectKey(r.w, loc(r.w));
+    for (const r of list) keys[r.w.id] = r.known ? this.projectKey(r.w, loc(r.w)) : null;
     this.keys = keys;
     this.stackMap = {};
     if (this.stackTimer && stacks.enabled()) {
@@ -621,9 +689,14 @@ export default class Spaces extends View {
     this.unplaced = false;
     for (const r of list) {
       if (model.has(m, r.w.id)) continue;
-      if (!(loc(r.w).key in this.git) && now - (this.born[r.w.id] ??= now) <= 1500) {
-        this.unplaced = true;
-        continue;
+      if (!r.known) {
+        if (now - (this.born[r.w.id] ??= now) <= 1500) {
+          this.unplaced = true;
+          continue;
+        }
+        // Show the row after 1.5 s, but let a pending discovery choose its
+        // folder. Once filed, a space never moves on its own.
+        if (loc(r.w).cwd) continue;
       }
       const main = nested(r) ? list.find((o) => o.g && !o.g.linked && o.g.repo === r.g.repo && model.has(m, o.w.id)) : null;
       if (!main || !model.moveSpace(m, r.w.id, { folder: model.folderOf(m, main.w.id)?.id ?? null, after: main.w.id })) model.admit(m, r.w.id, keys[r.w.id]);
@@ -632,9 +705,9 @@ export default class Spaces extends View {
     // seen while this runs counts: after a restart, spaces stay where they were left.
     const last = {};
     for (const r of list) {
-      const id = r.w.id, known = loc(r.w).key in this.git, before = this.lastKey[id];
-      last[id] = known ? keys[id] : before;
-      if (!known || before === undefined || !keys[id] || keys[id] === before) continue;
+      const id = r.w.id, before = this.lastKey[id];
+      last[id] = r.known ? keys[id] : before;
+      if (!r.known || before === undefined || !keys[id] || keys[id] === before) continue;
       const f = model.folder(m, m.projects[keys[id]]);
       if (f && m.root.includes(id) && !nested(r)) model.moveSpace(m, id, { folder: f.id });
     }
@@ -643,7 +716,7 @@ export default class Spaces extends View {
     // (its folder becomes a repo).
     for (const f of model.folders(m)) for (const id of f.spaces) {
       const r = byId.get(id);
-      if (r && keys[id] && loc(r.w).key in this.git) m.projects[keys[id]] ??= f.id;
+      if (r?.known && keys[id]) m.projects[keys[id]] ??= f.id;
     }
     // Closed spaces leave, once it's sure they're closed and not just unlisted while a layout loads.
     for (const k of machines()) {
@@ -720,7 +793,7 @@ export default class Spaces extends View {
       const own = list.filter((r) => (r.w.machine ?? null) === on);
       const have = own.map((r) => r.w.id);
       const want = flat.filter((r) => (r.w.machine ?? null) === on).map((r) => r.w.id);
-      const settled = readySet.has(mk) && own.every((r) => model.has(m, r.w.id) && (!loc(r.w).cwd || loc(r.w).key in this.git));
+      const settled = readySet.has(mk) && own.every((r) => model.has(m, r.w.id) && (!loc(r.w).cwd || r.known));
       const last = this.targets.get(mk);
       let changed = false;
       if (settled) {
