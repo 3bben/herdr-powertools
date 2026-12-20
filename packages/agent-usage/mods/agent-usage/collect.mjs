@@ -667,6 +667,10 @@ async function readOpenCode(file) {
 
 // ---------------------------------------------------------------- OMP (oh-my-pi), on the host
 
+const OMP_V = 1; // omp.json
+// Keep the physical header check and the usage scan on the same open file.
+const OMP_NEEDLES = [Buffer.from('"usage"'), Buffer.from('"title"')];
+
 // A padded title often comes before the session header. Check the first few physical
 // lines before filtering so a session-shaped record deep in another log cannot opt it in.
 function ompHeader(chunk) {
@@ -681,7 +685,51 @@ function ompHeader(chunk) {
   }
 }
 
-function readOmp(home) {
+// One OMP file's header and usage lines. It depends on the file's bytes alone, so omp.json keeps
+// it until the file's size or mtime changes. → { h, title, lines, error }: h is null for a file
+// without a session header, and each line is [id, at, ts, model, in, out, cr, cw, cost, count].
+function ompFile(file) {
+  const num = n => Number.isFinite(n) && n > 0 ? n : 0;
+  let h = null, title = null, error;
+  const lines = [];
+  scanFile(file, OMP_NEEDLES, line => {
+    let e;
+    try { e = JSON.parse(line); } catch { return; }
+    if (e?.type === 'title' || e?.type === 'title_change') {
+      if (typeof e.title === 'string' && e.title.trim()) title = e.title.trim();
+      return;
+    }
+    const helper = e?.type === 'model_usage';
+    const m = helper ? e : e?.type === 'message' && e.message?.role === 'assistant' ? e.message : null;
+    const u = m?.usage;
+    if (!u || typeof u !== 'object' || Array.isArray(u) || typeof e.id !== 'string' || !e.id) return;
+    const at = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN;
+    if (!Number.isFinite(at)) return;
+    // A reply is dated when its request started, as `omp stats` does. The entry is written
+    // when the reply ends, which can fall on the next day.
+    const ts = !helper && Number.isSafeInteger(m.timestamp) && m.timestamp > 0 ? m.timestamp : at;
+    const model = typeof m.model === 'string' && m.model ? m.model : 'unknown';
+    // OMP already counts reasoning in output. Codex web-search helpers report a larger
+    // totalTokens without saying which counter holds the rest; `omp stats` keeps the four too.
+    const r = [e.id, at, ts, model, num(u.input), num(u.output), num(u.cacheRead), num(u.cacheWrite),
+      num(u.cost?.total) || null, helper ? 0 : 1];
+    // A failed or aborted call with no tokens and no charge is no activity, as for OpenCode.
+    if (r[4] || r[5] || r[6] || r[7] || r[8] !== null) lines.push(r);
+  }, e => { error ??= e; }, chunk => {
+    const o = ompHeader(chunk);
+    if (!o) return false;
+    const start = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
+    h = { id: o.id, cwd: o.cwd, parent: typeof o.parentSession === 'string' && o.parentSession ? o.parentSession : null,
+      task: o.forkTrigger === 'task', noTrigger: o.forkTrigger === undefined,
+      title: typeof o.title === 'string' && o.title.trim() ? o.title.trim() : null,
+      start: Number.isFinite(start) ? start : null,
+      cont: typeof o.continuationOf === 'string' && o.continuationOf ? o.continuationOf : null };
+    return true;
+  });
+  return { h, title, lines, error };
+}
+
+function readOmp(home, stateDir) {
   // Not PI_CODING_AGENT_DIR: Pi reads it too, and its sessions would count as OMP's.
   const dir = path.join(home, '.omp', 'agent', 'sessions');
   const source = { agent: 'omp', where: 'host', box: null, files: 0, bytes: 0 };
@@ -693,62 +741,79 @@ function readOmp(home) {
     if (!fs.statSync(dir, { throwIfNoEntry: false })) return null;
     walk(dir, files, error);
   } catch (e) { error(e); }
-  // Keep the physical header check and the usage scan on the same open file.
-  const needles = [Buffer.from('"usage"'), Buffer.from('"title"')];
-  const num = n => Number.isFinite(n) && n > 0 ? n : 0;
+  // A cache, not a record: one that can't be read is made again. Only files that changed are read.
+  const cfile = stateDir ? path.join(stateDir, 'omp.json') : null;
+  let cache = cfile ? readJson(cfile) : null;
+  let changed = false;
+  if (!cache || typeof cache !== 'object' || cache.v !== OMP_V || !cache.files || typeof cache.files !== 'object') {
+    changed = !!cfile && exists(cfile);
+    cache = { files: {} };
+  }
+  const old = cache.files, kept = {}, found = [];
   for (const file of files.sort()) {
-    try { source.bytes += fs.statSync(file).size; } catch (e) { error(e); continue; }
+    let st;
+    try { st = fs.statSync(file); } catch (e) { error(e); continue; }
+    source.bytes += st.size;
     source.files++;
-    let s;
-    scanFile(file, needles, line => {
-      let e;
-      try { e = JSON.parse(line); } catch { return; }
-      if (e?.type === 'title' || e?.type === 'title_change') {
-        if (typeof e.title === 'string' && e.title.trim()) s.title = e.title.trim();
-        return;
-      }
-      const helper = e?.type === 'model_usage';
-      const m = helper ? e : e?.type === 'message' && e.message?.role === 'assistant' ? e.message : null;
-      const u = m?.usage;
-      if (!u || typeof u !== 'object' || Array.isArray(u) || typeof e.id !== 'string' || !e.id) return;
-      const at = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN;
-      // A resumed or forked file starts with copies of the original's lines, stamped at or before
-      // its own header. A file's own lines come later: an entry is stamped when its reply ends,
-      // after a request the session started. The copies belong to the original, even after it is
-      // deleted: a copy can sit in another folder or session, and settled history keeps what the
-      // original already counted. Deleting an original before its day settles loses its usage,
-      // as deleting any agent's transcript does.
-      if (!Number.isFinite(at) || at <= s.start) return;
-      // A reply is dated when its request started, as `omp stats` does. The entry is written
-      // when the reply ends, which can fall on the next day.
-      const ts = !helper && Number.isSafeInteger(m.timestamp) && m.timestamp > 0 ? m.timestamp : at;
-      const model = typeof m.model === 'string' && m.model ? m.model : 'unknown';
-      // OMP already counts reasoning in output. Codex web-search helpers report a larger
-      // totalTokens without saying which counter holds the rest; `omp stats` keeps the four too.
-      const r = { ts, model, in: num(u.input), out: num(u.output), cr: num(u.cacheRead),
-        cw: num(u.cacheWrite), cost: num(u.cost?.total) || null, count: helper ? 0 : 1 };
-      // A failed or aborted call with no tokens and no charge is no activity, as for OpenCode.
-      if (r.in || r.out || r.cr || r.cw || r.cost !== null) s.messages.push(r);
-    }, error, chunk => {
-      const h = ompHeader(chunk);
-      if (!h) return false;
-      // Only a task's subagent belongs to its parent. A /fork or resumed copy also names
-      // parentSession but is a session of its own; the start time drops its copied usage.
-      // Older versions wrote no forkTrigger (the oldest not even a parent path), but kept a
-      // task's file in a folder named after its parent's file, below the project folder; a fork
-      // sits beside its parent. Decide by that place alone, so deleting the parent later cannot
-      // turn saved task rows into main rows.
-      const named = typeof h.parentSession === 'string' && h.parentSession ? path.resolve(path.dirname(file), h.parentSession) : null;
-      const older = h.forkTrigger === undefined && path.relative(dir, file).split(path.sep).length > 2;
-      const sub = h.forkTrigger === 'task' || older;
-      const parent = older ? path.dirname(file) + '.jsonl' : sub ? named : null;
-      // Newer versions also keep the title in the header. A later title record replaces it.
-      const title = typeof h.title === 'string' && h.title.trim() ? h.title.trim() : null;
-      const start = typeof h.timestamp === 'string' ? Date.parse(h.timestamp) : NaN;
-      s = { id: h.id, dir: h.cwd, parent: parent && key(parent), sub, title, messages: [], start: Number.isFinite(start) ? start : -Infinity };
-      sessions.set(key(file), s);
-      return true;
-    });
+    const o = Object.hasOwn(old, file) ? old[file] : null;
+    let f = o && o.size === st.size && o.mtime === st.mtimeMs && Array.isArray(o.lines) ? o : null;
+    if (!f) {
+      // Stat before the read: bytes appended during it change the size, so the next run reads again.
+      const { error: e, ...r } = ompFile(file);
+      f = { size: st.size, mtime: st.mtimeMs, ...r };
+      changed = true;
+      if (e) error(e);
+      else kept[file] = f;
+    } else kept[file] = f;
+    if (f.h) found.push([file, f]);
+  }
+  if (!changed) for (const file in old) if (!kept[file]) { changed = true; break; }
+  if (cfile && changed) {
+    try {
+      fs.mkdirSync(stateDir, { recursive: true });
+      writeAtomic(cfile, { v: OMP_V, files: kept });
+    } catch (e) { process.stderr.write(`collect: OMP files not kept: ${e.message}\n`); }
+  }
+  // A continuation (`continuationOf`) is the file OMP moves a session to after a write conflict,
+  // in the same folder. It copies the whole session, and also the entries whose write to the
+  // old file failed: those are stamped before its header too, and only it holds them.
+  const byId = new Map(); // folder and session id -> its files
+  for (const [file, f] of found) {
+    const k = key(path.dirname(file)) + '\0' + f.h.id;
+    if (!byId.has(k)) byId.set(k, []);
+    byId.get(k).push(f);
+  }
+  const lineKey = l => l[0] + '\0' + l[1] + '\0' + l[3];
+  for (const [file, f] of found) {
+    const h = f.h;
+    const start = h.start ?? -Infinity;
+    // Only a task's subagent belongs to its parent. A /fork or resumed copy also names
+    // parentSession but is a session of its own; the start time drops its copied usage.
+    // Older versions wrote no forkTrigger (the oldest not even a parent path), but kept a
+    // task's file in a folder named after its parent's file, below the project folder; a fork
+    // sits beside its parent. Decide by that place alone, so deleting the parent later cannot
+    // turn saved task rows into main rows.
+    const named = h.parent ? path.resolve(path.dirname(file), h.parent) : null;
+    const older = h.noTrigger && path.relative(dir, file).split(path.sep).length > 2;
+    const sub = h.task || older;
+    const parent = older ? path.dirname(file) + '.jsonl' : sub ? named : null;
+    // A resumed or forked file starts with copies of the original's lines, stamped at or before
+    // its own header. A file's own lines come later: an entry is stamped when its reply ends,
+    // after a request the session started. The copies belong to the original, even after it is
+    // deleted: a copy can sit in another folder or session, and settled history keeps what the
+    // original already counted. Deleting an original before its day settles loses its usage,
+    // as deleting any agent's transcript does. A continuation's line from before its header is
+    // its own when the session it moved off is there and does not hold the line (id, time and
+    // model: ids are short and collide). With that session gone, the line is a copy as above.
+    const prev = h.cont ? byId.get(key(path.dirname(file)) + '\0' + h.cont) : null;
+    const held = prev ? new Set(prev.flatMap(p => p.lines.map(lineKey))) : null;
+    const messages = [];
+    for (const l of f.lines) {
+      if (l[1] <= start && (!held || held.has(lineKey(l)))) continue;
+      messages.push({ ts: l[2], model: l[3], in: l[4], out: l[5], cr: l[6], cw: l[7], cost: l[8], count: l[9] });
+    }
+    // Newer versions also keep the title in the header. A later title record replaces it.
+    sessions.set(key(file), { id: h.id, dir: h.cwd, parent: parent && key(parent), sub, title: f.title ?? h.title, messages, start });
   }
   // Tasks whose parent file is gone share a stand-in for it, so siblings stay one session and
   // the returning parent leaves the saved count as it was. A missing task's own parent follows
@@ -3504,7 +3569,7 @@ async function main(argv) {
   }
 
   const openCode = on('opencode') ? await readOpenCode(openCodeFile(home, !opt.home)) : null;
-  const omp = on('omp') ? readOmp(home) : null;
+  const omp = on('omp') ? readOmp(home, stateDir) : null;
   const agy = on('agy') ? await readAgy(home, stateDir, now) : null;
   const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
     cpCache, openCode?.sessions, agy?.transcripts, omp?.sessions);

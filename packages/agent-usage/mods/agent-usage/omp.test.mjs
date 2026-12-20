@@ -221,6 +221,49 @@ test('a copy in its header millisecond stays with the original, also once the or
   assert.deepEqual(scan(), [[project, 1], ['/work/other', 1]]);
 });
 
+// OMP moves a session to a continuation after a write conflict (`#moveOffSessionFile`). The new
+// file copies the session, plus the replies whose write to the old file failed: those are stamped
+// before or in its header's millisecond, and only it holds them.
+test('a continuation counts the replies only it holds, also in its header millisecond', t => {
+  const home = homeOf(t), state = path.join(home, 'state'), start = now - 15 * 86400000;
+  const a = reply('0000000a', start), b = reply('0000000b', start + 1000), c = reply('0000000c', start + 2000);
+  const e = reply('0000000e', start + 4000);
+  const original = put(home, 'original.jsonl', jl(header('original', { timestamp: date(start - 60000) }), a));
+  const moved = (id, from, at) => header(id, { timestamp: date(at), parentSession: from, continuationOf: from });
+  // b failed to reach the original, c failed in the header's own millisecond.
+  put(home, 'first.jsonl', jl(moved('first', 'original', start + 2000), a, b, c, reply('0000000d', start + 3000)));
+  // A continuation of a continuation: e failed to reach the first one.
+  put(home, 'second.jsonl', jl(moved('second', 'first', start + 5000), a, b, c, reply('0000000d', start + 3000), e,
+    reply('0000000f', start + 6000)));
+  const scan = () => JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
+    '--no-devcontainers', '--no-rg', '--state', state], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))
+    .rows.reduce((n, r) => n + r.n, 0);
+  assert.equal(scan(), 6);
+  // The original gone, its copies are not counted again, and settled history keeps them.
+  fs.rmSync(original);
+  assert.equal(scan(), 6);
+});
+
+test('unchanged OMP files come from omp.json, changed and deleted ones do not', t => {
+  const home = homeOf(t), state = path.join(home, 'state'), cfile = path.join(state, 'omp.json');
+  const file = put(home, 'main.jsonl', jl(header('main'), reply('00000001')));
+  const at = Math.floor(now / 1000);
+  fs.utimesSync(file, at, at);
+  const scan = () => JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
+    '--no-devcontainers', '--no-rg', '--state', state], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))
+    .rows.map(r => [r.n, r.in]);
+  assert.deepEqual(scan(), [[1, 12]]);
+  // Same size and mtime: the saved lines stand, the new bytes are not read.
+  fs.writeFileSync(file, jl(header('main'), reply('00000001', now, { ...usage, input: 34 })));
+  fs.utimesSync(file, at, at);
+  assert.deepEqual(scan(), [[1, 12]]);
+  fs.appendFileSync(file, jl(reply('00000002', now + 1)));
+  assert.deepEqual(scan(), [[2, 46]]);
+  fs.rmSync(file);
+  assert.deepEqual(scan(), []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cfile, 'utf8')).files, {});
+});
+
 test('on Windows a parent path in other letter case still finds its parent', { skip: process.platform !== 'win32' }, t => {
   const home = homeOf(t);
   const root = put(home, 'root.jsonl', jl(header('main'), reply('00000001')));
