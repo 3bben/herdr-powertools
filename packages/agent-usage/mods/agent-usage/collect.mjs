@@ -667,7 +667,6 @@ async function readOpenCode(file) {
 
 // ---------------------------------------------------------------- OMP (oh-my-pi), on the host
 
-const OMP_V = 1; // omp.json
 // Keep the physical header check and the usage scan on the same open file.
 const OMP_NEEDLES = [Buffer.from('"usage"'), Buffer.from('"title"')];
 
@@ -685,8 +684,7 @@ function ompHeader(chunk) {
   }
 }
 
-// One OMP file's header and usage lines. It depends on the file's bytes alone, so omp.json keeps
-// it until the file's size or mtime changes. → { h, title, lines, error }: h is null for a file
+// One OMP file's header and usage lines. → { h, title, lines, error }: h is null for a file
 // without a session header, and each line is [id, at, ts, model, in, out, cr, cw, cost, count].
 function ompFile(file) {
   const num = n => Number.isFinite(n) && n > 0 ? n : 0;
@@ -729,7 +727,7 @@ function ompFile(file) {
   return { h, title, lines, error };
 }
 
-function readOmp(home, stateDir) {
+function readOmp(home) {
   // Not PI_CODING_AGENT_DIR: Pi reads it too, and its sessions would count as OMP's.
   const dir = path.join(home, '.omp', 'agent', 'sessions');
   const source = { agent: 'omp', where: 'host', box: null, files: 0, bytes: 0 };
@@ -741,38 +739,13 @@ function readOmp(home, stateDir) {
     if (!fs.statSync(dir, { throwIfNoEntry: false })) return null;
     walk(dir, files, error);
   } catch (e) { error(e); }
-  // A cache, not a record: one that can't be read is made again. Only files that changed are read.
-  const cfile = stateDir ? path.join(stateDir, 'omp.json') : null;
-  let cache = cfile ? readJson(cfile) : null;
-  let changed = false;
-  if (!cache || typeof cache !== 'object' || cache.v !== OMP_V || !cache.files || typeof cache.files !== 'object') {
-    changed = !!cfile && exists(cfile);
-    cache = { files: {} };
-  }
-  const old = cache.files, kept = {}, found = [];
+  const found = [];
   for (const file of files.sort()) {
-    let st;
-    try { st = fs.statSync(file); } catch (e) { error(e); continue; }
-    source.bytes += st.size;
+    try { source.bytes += fs.statSync(file).size; } catch (e) { error(e); continue; }
     source.files++;
-    const o = Object.hasOwn(old, file) ? old[file] : null;
-    let f = o && o.size === st.size && o.mtime === st.mtimeMs && Array.isArray(o.lines) ? o : null;
-    if (!f) {
-      // Stat before the read: bytes appended during it change the size, so the next run reads again.
-      const { error: e, ...r } = ompFile(file);
-      f = { size: st.size, mtime: st.mtimeMs, ...r };
-      changed = true;
-      if (e) error(e);
-      else kept[file] = f;
-    } else kept[file] = f;
+    const f = ompFile(file);
+    if (f.error) error(f.error);
     if (f.h) found.push([file, f]);
-  }
-  if (!changed) for (const file in old) if (!kept[file]) { changed = true; break; }
-  if (cfile && changed) {
-    try {
-      fs.mkdirSync(stateDir, { recursive: true });
-      writeAtomic(cfile, { v: OMP_V, files: kept });
-    } catch (e) { process.stderr.write(`collect: OMP files not kept: ${e.message}\n`); }
   }
   // A continuation (`continuationOf`) is the file OMP moves a session to after a write conflict,
   // in the same folder. It copies the whole session, and also the entries whose write to the
@@ -3569,7 +3542,7 @@ async function main(argv) {
   }
 
   const openCode = on('opencode') ? await readOpenCode(openCodeFile(home, !opt.home)) : null;
-  const omp = on('omp') ? readOmp(home, stateDir) : null;
+  const omp = on('omp') ? readOmp(home) : null;
   const agy = on('agy') ? await readAgy(home, stateDir, now) : null;
   const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
     cpCache, openCode?.sessions, agy?.transcripts, omp?.sessions);

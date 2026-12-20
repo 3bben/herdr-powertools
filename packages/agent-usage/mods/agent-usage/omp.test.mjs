@@ -244,26 +244,6 @@ test('a continuation counts the replies only it holds, also in its header millis
   assert.equal(scan(), 6);
 });
 
-test('unchanged OMP files come from omp.json, changed and deleted ones do not', t => {
-  const home = homeOf(t), state = path.join(home, 'state'), cfile = path.join(state, 'omp.json');
-  const file = put(home, 'main.jsonl', jl(header('main'), reply('00000001')));
-  const at = Math.floor(now / 1000);
-  fs.utimesSync(file, at, at);
-  const scan = () => JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
-    '--no-devcontainers', '--no-rg', '--state', state], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))
-    .rows.map(r => [r.n, r.in]);
-  assert.deepEqual(scan(), [[1, 12]]);
-  // Same size and mtime: the saved lines stand, the new bytes are not read.
-  fs.writeFileSync(file, jl(header('main'), reply('00000001', now, { ...usage, input: 34 })));
-  fs.utimesSync(file, at, at);
-  assert.deepEqual(scan(), [[1, 12]]);
-  fs.appendFileSync(file, jl(reply('00000002', now + 1)));
-  assert.deepEqual(scan(), [[2, 46]]);
-  fs.rmSync(file);
-  assert.deepEqual(scan(), []);
-  assert.deepEqual(JSON.parse(fs.readFileSync(cfile, 'utf8')).files, {});
-});
-
 test('on Windows a parent path in other letter case still finds its parent', { skip: process.platform !== 'win32' }, t => {
   const home = homeOf(t);
   const root = put(home, 'root.jsonl', jl(header('main'), reply('00000001')));
