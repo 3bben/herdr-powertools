@@ -208,13 +208,17 @@ test('two missing middle tasks still lead their children to the surviving root',
   assert.deepEqual(doc.sessions.map(s => s.n), [1]);
 });
 
-test('a copy in its header millisecond stays with the original, a new reply there counts', t => {
-  const home = homeOf(t), start = now - 60000;
+test('a copy in its header millisecond stays with the original, also once the original is gone', t => {
+  const home = homeOf(t), state = path.join(home, 'state'), start = now - 15 * 86400000;
   const copied = reply('00000001', start);
-  put(home, 'original.jsonl', jl(header('original', { timestamp: date(start - 60000) }), copied));
-  put(home, 'resumed.jsonl', jl(header('resumed', { timestamp: date(start) }), copied, reply('00000002', start)));
-  const doc = run(home);
-  assert.deepEqual(doc.top.map(s => [s.sessionId, s.n]).sort(), [['original', 1], ['resumed', 1]]);
+  const original = put(home, 'original.jsonl', jl(header('original', { timestamp: date(start - 60000) }), copied));
+  put(home, 'resumed.jsonl', jl(header('resumed', { timestamp: date(start), cwd: '/work/other' }), copied, reply('00000002', start + 1)));
+  const scan = () => JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
+    '--no-devcontainers', '--no-rg', '--state', state], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }))
+    .rows.map(r => [r.project, r.n]).sort();
+  assert.deepEqual(scan(), [[project, 1], ['/work/other', 1]]);
+  fs.rmSync(original);
+  assert.deepEqual(scan(), [[project, 1], ['/work/other', 1]]);
 });
 
 test('on Windows a parent path in other letter case still finds its parent', { skip: process.platform !== 'win32' }, t => {

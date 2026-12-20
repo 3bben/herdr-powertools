@@ -689,10 +689,6 @@ function readOmp(home) {
   const files = [], sessions = new Map();
   // Windows paths ignore case, and a header's parent path need not match the scan's casing.
   const key = process.platform === 'win32' ? p => p.toLowerCase() : p => p;
-  // A line stamped in its header's own millisecond may be a copy or a new reply. It is a copy
-  // only if another file holds the same line as its own. Short ids collide, so the line key
-  // also takes its write time and model.
-  const owners = new Map(), edges = [];
   try {
     if (!fs.statSync(dir, { throwIfNoEntry: false })) return null;
     walk(dir, files, error);
@@ -716,12 +712,13 @@ function readOmp(home) {
       const u = m?.usage;
       if (!u || typeof u !== 'object' || Array.isArray(u) || typeof e.id !== 'string' || !e.id) return;
       const at = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN;
-      // A resumed or forked file starts with copies of the original's lines, all written
-      // before its own header. They belong to the original, even after it is deleted: a copy
-      // can sit in another folder or session, and settled history keeps what the original
-      // already counted. Deleting an original before its day settles loses its usage, as
-      // deleting any agent's transcript does.
-      if (!Number.isFinite(at) || at < s.start) return;
+      // A resumed or forked file starts with copies of the original's lines, stamped at or before
+      // its own header. A file's own lines come later: an entry is stamped when its reply ends,
+      // after a request the session started. The copies belong to the original, even after it is
+      // deleted: a copy can sit in another folder or session, and settled history keeps what the
+      // original already counted. Deleting an original before its day settles loses its usage,
+      // as deleting any agent's transcript does.
+      if (!Number.isFinite(at) || at <= s.start) return;
       // A reply is dated when its request started, as `omp stats` does. The entry is written
       // when the reply ends, which can fall on the next day.
       const ts = !helper && Number.isSafeInteger(m.timestamp) && m.timestamp > 0 ? m.timestamp : at;
@@ -731,11 +728,7 @@ function readOmp(home) {
       const r = { ts, model, in: num(u.input), out: num(u.output), cr: num(u.cacheRead),
         cw: num(u.cacheWrite), cost: num(u.cost?.total) || null, count: helper ? 0 : 1 };
       // A failed or aborted call with no tokens and no charge is no activity, as for OpenCode.
-      if (!(r.in || r.out || r.cr || r.cw || r.cost !== null)) return;
-      s.messages.push(r);
-      const id = `${e.id}:${at}:${model}`;
-      if (at === s.start) edges.push({ s, r, id, file });
-      else owners.set(id, file);
+      if (r.in || r.out || r.cr || r.cw || r.cost !== null) s.messages.push(r);
     }, error, chunk => {
       const h = ompHeader(chunk);
       if (!h) return false;
@@ -756,10 +749,6 @@ function readOmp(home) {
       sessions.set(key(file), s);
       return true;
     });
-  }
-  for (const { s, r, id, file } of edges) {
-    const owner = owners.get(id);
-    if (owner !== undefined && owner !== file) s.messages.splice(s.messages.indexOf(r), 1);
   }
   // Tasks whose parent file is gone share a stand-in for it, so siblings stay one session and
   // the returning parent leaves the saved count as it was. A missing task's own parent follows

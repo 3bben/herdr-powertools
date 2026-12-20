@@ -720,7 +720,7 @@ fixture('the dialog renders collected OpenCode models and legacy range snapshots
   database(dbFile(home), v2, twoModels);
   otherAgents(home);
   put(path.join(home, '.omp', 'agent', 'sessions', 'demo.jsonl'), [
-    { type: 'session', id: 'demo', cwd: project, timestamp: date(recent) },
+    { type: 'session', id: 'demo', cwd: project, timestamp: date(recent - 60000) },
     { type: 'message', id: 'abcd1234', timestamp: date(recent), message: { role: 'assistant', model: 'demo', usage: { output: 5 } } },
   ].map(e => JSON.stringify(e)).join('\n'));
   const { tokens } = await import('./reduce.js');
