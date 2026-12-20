@@ -208,6 +208,24 @@ test('two missing middle tasks still lead their children to the surviving root',
   assert.deepEqual(doc.sessions.map(s => s.n), [1]);
 });
 
+test('a copy in its header millisecond stays with the original, a new reply there counts', t => {
+  const home = homeOf(t), start = now - 60000;
+  const copied = reply('00000001', start);
+  put(home, 'original.jsonl', jl(header('original', { timestamp: date(start - 60000) }), copied));
+  put(home, 'resumed.jsonl', jl(header('resumed', { timestamp: date(start) }), copied, reply('00000002', start)));
+  const doc = run(home);
+  assert.deepEqual(doc.top.map(s => [s.sessionId, s.n]).sort(), [['original', 1], ['resumed', 1]]);
+});
+
+test('on Windows a parent path in other letter case still finds its parent', { skip: process.platform !== 'win32' }, t => {
+  const home = homeOf(t);
+  const root = put(home, 'root.jsonl', jl(header('main'), reply('00000001')));
+  put(home, 'root/task.jsonl', jl(header('task', { forkTrigger: 'task', parentSession: root.toUpperCase() }), reply('00000002')));
+  const doc = run(home);
+  assert.deepEqual(doc.top.map(s => [s.sessionId, s.n]), [['main', 2]]);
+  assert.deepEqual(doc.sessions.map(s => s.n), [1]);
+});
+
 test('a missing root takes its project folder cwd, not its task cwd', t => {
   const home = homeOf(t);
   put(home, 'other.jsonl', jl(header('other')));

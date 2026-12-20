@@ -687,6 +687,12 @@ function readOmp(home) {
   const source = { agent: 'omp', where: 'host', box: null, files: 0, bytes: 0 };
   const error = e => { source.error ??= firstLine(e.message); };
   const files = [], sessions = new Map();
+  // Windows paths ignore case, and a header's parent path need not match the scan's casing.
+  const key = process.platform === 'win32' ? p => p.toLowerCase() : p => p;
+  // A line stamped in its header's own millisecond may be a copy or a new reply. It is a copy
+  // only if another file holds the same line as its own. Short ids collide, so the line key
+  // also takes its write time and model.
+  const owners = new Map(), edges = [];
   try {
     if (!fs.statSync(dir, { throwIfNoEntry: false })) return null;
     walk(dir, files, error);
@@ -725,7 +731,11 @@ function readOmp(home) {
       const r = { ts, model, in: num(u.input), out: num(u.output), cr: num(u.cacheRead),
         cw: num(u.cacheWrite), cost: num(u.cost?.total) || null, count: helper ? 0 : 1 };
       // A failed or aborted call with no tokens and no charge is no activity, as for OpenCode.
-      if (r.in || r.out || r.cr || r.cw || r.cost !== null) s.messages.push(r);
+      if (!(r.in || r.out || r.cr || r.cw || r.cost !== null)) return;
+      s.messages.push(r);
+      const id = `${e.id}:${at}:${model}`;
+      if (at === s.start) edges.push({ s, r, id, file });
+      else owners.set(id, file);
     }, error, chunk => {
       const h = ompHeader(chunk);
       if (!h) return false;
@@ -742,10 +752,14 @@ function readOmp(home) {
       // Newer versions also keep the title in the header. A later title record replaces it.
       const title = typeof h.title === 'string' && h.title.trim() ? h.title.trim() : null;
       const start = typeof h.timestamp === 'string' ? Date.parse(h.timestamp) : NaN;
-      s = { id: h.id, dir: h.cwd, parent, sub, title, messages: [], start: Number.isFinite(start) ? start : -Infinity };
-      sessions.set(file, s);
+      s = { id: h.id, dir: h.cwd, parent: parent && key(parent), sub, title, messages: [], start: Number.isFinite(start) ? start : -Infinity };
+      sessions.set(key(file), s);
       return true;
     });
+  }
+  for (const { s, r, id, file } of edges) {
+    const owner = owners.get(id);
+    if (owner !== undefined && owner !== file) s.messages.splice(s.messages.indexOf(r), 1);
   }
   // Tasks whose parent file is gone share a stand-in for it, so siblings stay one session and
   // the returning parent leaves the saved count as it was. A missing task's own parent follows
@@ -753,14 +767,14 @@ function readOmp(home) {
   // so a stand-in takes the cwd of a top-level session there, else its child's.
   const folderCwd = new Map();
   for (const [file, s] of sessions) {
-    const rel = path.relative(dir, file).split(path.sep);
+    const rel = path.relative(key(dir), file).split(path.sep);
     if (rel.length === 2 && !folderCwd.has(rel[0])) folderCwd.set(rel[0], s.dir);
   }
   for (const s of [...sessions.values()]) {
     let child = s, p = s.sub ? s.parent : null;
     while (p && !sessions.has(p)) {
       // Across Windows drives or shares the relative path stays absolute.
-      const relPath = path.relative(dir, p);
+      const relPath = path.relative(key(dir), p);
       const rel = relPath.split(path.sep);
       const inside = rel[0] !== '..' && !path.isAbsolute(relPath);
       const up = inside && rel.length > 2 ? path.dirname(p) + '.jsonl' : null;
