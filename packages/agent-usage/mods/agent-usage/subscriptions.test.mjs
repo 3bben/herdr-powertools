@@ -191,7 +191,7 @@ function panel(state, more = {}) {
 
 test("online permissions are independent, revocable and gated by the agent on every machine", async () => {
   const calls = [], state = {};
-  const doc = { rows: [], limits: { agy: claude }, quotas: [pi] };
+  const doc = { rows: [], limits: { agy: { "3p": { label: "Agy Claude/GPT", at: now, week: { pct: 100, resets } }, gemini: { ...claude, label: "Agy Gemini" } } }, quotas: [pi] };
   const answer = { code: 0, stdout: JSON.stringify(doc) };
   const mod = panel(state, { machines: () => [{ name: "test", layout: "ready" }],
     exec: async (_cmd, args) => { calls.push(args.slice(1)); return answer; },
@@ -205,9 +205,12 @@ test("online permissions are independent, revocable and gated by the agent on ev
   assert.deepEqual(Array.from(mod.weekly()), [id]);
   state[AGY_QUOTA_NETWORK] = true;
   await collect(["--agy-quota-network"]);
-  assert.deepEqual(Array.from(mod.weekly()), ["agy", id]);
-  assert.equal(mod.reading().rulers.find(x => x.agent === "agy" && !x.week).block.pct, 10);
+  assert.deepEqual(Array.from(mod.weekly()), ["agy:gemini", "agy:3p", id]);
+  assert.equal(mod.reading().rulers.find(x => x.agent === "agy:gemini" && !x.week).block.pct, 10);
   assert.equal(mod.earlierGroups().length, 1);
+  const alerts = mod.reading().verdicts.filter(v => v.agent.startsWith("agy:"));
+  assert.match(alerts[0].one, /^Agy Gemini /);
+  assert.equal(alerts[1].one, "Agy Claude/GPT's week is dry.");
   state[AGY_QUOTA_NETWORK] = false;
   assert.deepEqual(Array.from(mod.weekly()), [id]);
   assert.equal(mod.earlierGroups().length, 0);
@@ -663,17 +666,17 @@ test("no charts or forecast space with hidden or short-only limits, and one way 
 });
 
 test("Agy keeps separate live windows and timestamps when another machine has only a partial reading", () => {
-  const data = (machine, agy) => ({ machine, doc: { rows: [], limits: { agy } } });
+  const data = (machine, agy) => ({ machine, doc: { rows: [], limits: { agy: { gemini: { label: "Agy Gemini", ...agy } } } } });
   const a = data("one", { at: now - 10_000, week: { pct: 12, resets }, fiveHour: { pct: 9, resets: now - 1 } });
   const b = data("two", { at: now - 5000, fiveHour: { pct: 77, resets: now + HOUR_MS } });
   const expired = data(null, { at: now, week: { pct: 100, resets: now - 50 }, fiveHour: { pct: 100, resets: now - 20 } });
   for (const docs of [[a, b, expired], [expired, b, a]]) {
     const merged = reduce.prepare(docs, now);
-    const w = reduce.weekView(merged, now, "agy");
+    const w = reduce.weekView({ rows: [], agy: merged.agy.gemini }, now, "agy");
     assert.deepEqual([w.pct, w.at, w.weekMachine], [12, now - 10_000, "one"]);
     assert.deepEqual([w.fiveHour.pct, w.shortAt, w.shortMachine], [77, now - 5000, "two"]);
     const newer = data(null, { at: now, week: { pct: 31, resets }, fiveHour: { pct: 5, resets: now + HOUR_MS } });
-    const updated = reduce.prepare([...docs, newer], now).agy;
+    const updated = reduce.prepare([...docs, newer], now).agy.gemini;
     assert.deepEqual([updated.week.pct, updated.fiveHour.pct, updated.at, updated.shortAt], [31, 5, now, now]);
   }
 });

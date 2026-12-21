@@ -179,7 +179,18 @@ function freshest(rows, key, now) {
 
 // Agy can return only one window on a machine. Compare each window with
 // its own timestamp, including when merging a previous merged result.
-export function mergeAgy(a, b, now) {
+export function mergeAgy(previous, incoming, now, machine) {
+  const groups = { ...previous };
+  for (const [key, reading] of Object.entries(incoming)) {
+    if (!reading?.label) continue; // Ignore a pre-grouping snapshot.
+    const next = machine === undefined ? reading : { ...reading, weekMachine: machine, shortMachine: machine };
+    const merged = mergeAgyGroup(groups[key], next, now);
+    if (merged) Object.defineProperty(groups, key, { value: merged, enumerable: true });
+  }
+  return groups;
+}
+
+function mergeAgyGroup(a, b, now) {
   const rows = [a, b].filter(Boolean);
   const week = freshest(rows, "week", now), short = freshest(rows, "fiveHour", now);
   if (!week && !short) return null;
@@ -187,6 +198,15 @@ export function mergeAgy(a, b, now) {
   return { ...(week ?? short), at: week?.at ?? shortAt, week: week?.week ?? null,
     fiveHour: short?.fiveHour ?? null, shortAt,
     weekMachine: week?.weekMachine, shortMachine: short?.shortMachine };
+}
+
+// Both the dashboard's week views and the collector's readings retain idle groups.
+export function visibleAgy(groups) {
+  const rank = key => key === "gemini" ? 0 : key === "3p" ? 1 : 2;
+  const ordered = Object.entries(groups).filter(([, r]) => r?.label)
+    .sort(([a, x], [b, y]) => rank(a) - rank(b) || x.label.localeCompare(y.label));
+  const used = ordered.filter(([, r]) => (r.week?.pct ?? r.pct) > 0 || r.fiveHour?.pct > 0);
+  return used.length ? used : ordered.slice(0, 1);
 }
 
 // Codex may report the same duration in both slots during a reset.
@@ -203,7 +223,11 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
   const groups = new Map();
   for (const { id } of QUOTA_AGENTS) {
     const r = native[id];
-    if (r && (id !== "agy" || prefs.online)) groups.set(id, [r]);
+    if (!r) continue;
+    if (id !== "agy") groups.set(id, [r]);
+    else if (prefs.online && !hidden.agy) {
+      for (const [key, reading] of visibleAgy(r)) groups.set(`agy:${key}`, [reading]);
+    }
   }
   for (const q of quotas) {
     const key = quotaId(q);
@@ -215,7 +239,7 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
   const out = [];
   for (const [id, rows] of groups) {
     if (hidden[id] === true) continue;
-    const name = subscriptionName(id, masked);
+    const name = id.startsWith("agy:") ? rows[0].label : subscriptionName(id, masked);
     if (rows.length === 1 && !rows[0].source) {
       out.push({ ...rows[0], id, name });
       continue;
@@ -280,7 +304,7 @@ export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, on
   const shorts = codex?.shorts ?? (codex?.short ? [codex.short] : []);
   const five = codexFiveHour(shorts, now);
   const native = {
-    claude: weekly(claude), copilot, agy: weekly(agy),
+    claude: weekly(claude), copilot, agy,
     codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at },
   };
   const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
