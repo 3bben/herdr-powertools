@@ -189,6 +189,60 @@ function panel(state, more = {}) {
   return mod;
 }
 
+function agyPanel(host = {}) {
+  const agy = {
+    gemini: { label: "Agy Gemini", at: now - 2000, week: { pct: 30, resets } },
+    "3p": { label: "Agy Claude/GPT", at: now - 1000, week: { pct: 75, resets } },
+  };
+  const state = { [AGY_QUOTA_NETWORK]: true, "agent-usage.limits": { agy } };
+  const mod = panel(state, { exec: async () => ({ code: 0, stdout: JSON.stringify({ rows: [], limits: { agy } }) }), ...host });
+  return { state, mod };
+}
+
+test("Agy dashboard checks retain the latest observation across groups", async () => {
+  const { state, mod } = agyPanel();
+  await mod.collect(events().cx);
+  assert.equal(state[subscriptions.ONLINE_CHECKS].find(c => c.id === "agy").success, now - 1000);
+});
+
+test("Agy charts with identical resets and sizes keep distinct usage curves", async () => {
+  const node = new Proxy({}, { get: () => () => node });
+  const { mod } = agyPanel({ div: () => node });
+  await mod.collect(events().cx);
+  const size = { width: 420, height: 180 };
+  mod.sizes = { "agy:gemini": size, "agy:3p": size };
+  mod.wanted = new Map();
+  mod.chartShapes = w => w.tops.at(-1).at(-1);
+  mod.week({}, "agy:gemini", size.height);
+  mod.week({}, "agy:3p", size.height);
+  assert.deepEqual([...mod.wanted.values()].map(build => build()), [30, 75]);
+});
+
+test("Agy fallback rows keep group labels after a failed collection without a snapshot", () => {
+  const words = [];
+  const el = () => {
+    const node = new Proxy({}, { get: (_, method) => arg => {
+      if (method === "child" && typeof arg === "string") words.push(arg);
+      return node;
+    } });
+    return node;
+  };
+  const { mod } = agyPanel({ DASHBOARD_LIMITS: "agent-usage.limits", theme: () => ({}),
+    agentIcon: el, div: el, h_flex: el, v_flex: el });
+  Object.assign(mod, { failed: "Collector unavailable", header: el, followSettings() {}, followCodex() {} });
+  mod.draw(events().cx);
+  assert.deepEqual(words.filter(w => /^agy[: ]/i.test(w)), ["Agy Gemini", "Agy Claude/GPT"]);
+});
+
+test("Agy name-keyed groups retain Gemini priority and identity with or without usage", () => {
+  const group = label => ({ label: `Agy ${label}`, at: now, week: { pct: 20, resets } });
+  const agy = Object.fromEntries(["Alpha", "Claude and GPT models", "Gemini Models"].map(key => [key, group(key)]));
+  const ids = () => subscriptionReadings({ agy }, [], { online: true }, now).map(r => r.id);
+  assert.deepEqual(ids(), ["agy:Gemini Models", "agy:Claude and GPT models", "agy:Alpha"]);
+  for (const r of Object.values(agy)) r.week.pct = 0;
+  assert.deepEqual(ids(), ["agy:Gemini Models"]);
+});
+
 test("online permissions are independent, revocable and gated by the agent on every machine", async () => {
   const calls = [], state = {};
   const doc = { rows: [], limits: { agy: { "3p": { label: "Agy Claude/GPT", at: now, week: { pct: 100, resets } }, gemini: { ...claude, label: "Agy Gemini" } } }, quotas: [pi] };

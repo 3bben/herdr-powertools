@@ -1281,9 +1281,9 @@ export default class Usage extends View {
     return rows;
   }
 
-  quotaRow(t, agent, text) {
+  quotaRow(t, agent, text, label = displayName(agent, this.reading().weeks[agent])) {
     return h_flex().h(NAME_H).flex_none().gap(7).items_center().text_size(BODY)
-      .child(agentIcon(agent, 15)).child(displayName(agent, this.reading().weeks[agent])).child(div().text_color(t.muted).child(text));
+      .child(agentIcon(agent, 15)).child(label).child(div().text_color(t.muted).child(text));
   }
 
   // One limit: its name and where it stands; the bar (what each project ate, what this pace will
@@ -1492,8 +1492,8 @@ export default class Usage extends View {
 
   // The chart's shapes, made once for a data version, a limit and a size: making them on every
   // draw fills the memory all mods share.
-  chartPaths(w, size) {
-    return this.shape(`chart|${this.version}|${w.agent}|${w.end}|${w.scheduleKey ?? ""}|${Math.round(size.width)}|${Math.round(size.height)}`, () => this.chartShapes(w, size));
+  chartPaths(id, w, size) {
+    return this.shape(`chart|${this.version}|${id}|${w.end}|${w.scheduleKey ?? ""}|${Math.round(size.width)}|${Math.round(size.height)}`, () => this.chartShapes(w, size));
   }
 
   chartShapes(w, size) {
@@ -1615,7 +1615,7 @@ export default class Usage extends View {
     const size = this.sizes[agent];
     if (!w || w.none || !size) return box;
     const { x0, x1, y0, y1, x, y } = this.scales(w, size);
-    const p = this.chartPaths(w, size);
+    const p = this.chartPaths(agent, w, size);
     if (!p) return box;
     const now = w.now;
     const level = w.verdict?.level ?? "ok";
@@ -2590,7 +2590,7 @@ export default class Usage extends View {
       const rows = widgetRows(value("claude"), value("codex"), Date.now(), value("copilot"), value("agy"), limits.quotas, prefs, enabled.includes("copilot") ? limits.online : []);
       const list = v_flex().px(PAD).py(10);
       for (const row of rows) {
-        list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`));
+        list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`, row.label));
       }
       if (!this.failed) list.child(div().text_size(BODY).text_color(t.muted).child("Updating usage…"));
       return root.child(body.child(list));

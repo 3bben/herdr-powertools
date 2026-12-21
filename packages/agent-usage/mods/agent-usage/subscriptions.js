@@ -202,7 +202,8 @@ function mergeAgyGroup(a, b, now) {
 
 // Both the dashboard's week views and the collector's readings retain idle groups.
 export function visibleAgy(groups) {
-  const rank = key => key === "gemini" ? 0 : key === "3p" ? 1 : 2;
+  const rank = key => key === "gemini" || key === "Gemini Models" ? 0
+    : key === "3p" || key === "Claude and GPT models" ? 1 : 2;
   const ordered = Object.entries(groups).filter(([, r]) => r?.label)
     .sort(([a, x], [b, y]) => rank(a) - rank(b) || x.label.localeCompare(y.label));
   const used = ordered.filter(([, r]) => (r.week?.pct ?? r.pct) > 0 || r.fiveHour?.pct > 0);
@@ -420,7 +421,14 @@ export function beginCheck(shared, setShared, id, host = null) {
     const current = list.find(matches);
     if (current?.started !== started) return false;
     const ok = Boolean(reading);
-    const done = { ...entry, ok, success: ok ? reading.at ?? started : entry.success };
+    let at = reading?.at;
+    if (ok && id === "agy") {
+      at = undefined;
+      for (const group of Object.values(reading)) {
+        if (Number.isFinite(group.at) && (at == null || group.at > at)) at = group.at;
+      }
+    }
+    const done = { ...entry, ok, success: ok ? at ?? started : entry.success };
     setShared(ONLINE_CHECKS, list.map(c => matches(c) ? done : c));
     return true;
   };

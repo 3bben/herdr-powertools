@@ -19,6 +19,16 @@ function widget(state, host = {}) {
   return { mod, cx, settle };
 }
 
+test("Agy sidebar checks report the newest group observation, not the poll start", async () => {
+  const state = { [AGY_QUOTA_NETWORK]: true };
+  const now = Date.now();
+  const agy = { gemini: { label: "Agy Gemini", at: now - 1000, week: { pct: 10, resets: now + WEEK_MS } },
+    "3p": { label: "Agy Claude/GPT", at: now - 2000, week: { pct: 50, resets: now + WEEK_MS } } };
+  const { mod } = widget(state, { exec: async () => ({ code: 0, stdout: JSON.stringify({ limits: { agy } }) }) });
+  await mod.readAgy();
+  assert.equal(state[ONLINE_CHECKS].find(c => c.id === "agy").success, agy.gemini.at);
+});
+
 test("online polls require each opt-in, respect the five-minute cadence and refresh on demand", async () => {
   let now = Date.now();
   const state = { "agent-usage.claude": false, "agent-usage.codex": false };
