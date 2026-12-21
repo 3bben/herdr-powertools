@@ -1078,3 +1078,11 @@ test("a monthly chart and its ruler agree when an online reading precedes the mo
   assert.equal(b.start, start);
   assert.deepEqual(w.pace, b.pace);
 });
+
+test("a pre-grouping Agy snapshot never becomes a group, as the old or the new reading", () => {
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  const old = { at: now - 1000, week: { pct: 50, resets: now + 9e8 }, fiveHour: { pct: 10, resets: now + 9e6 } };
+  const gemini = { gemini: { label: "Agy Gemini", at: now, week: { pct: 5, resets: now + 9e8 }, fiveHour: null } };
+  assert.deepEqual(Object.keys(subscriptions.mergeAgy({}, old, now)), []);
+  assert.deepEqual(Object.keys(subscriptions.mergeAgy(old, gemini, now)), ["gemini"]);
+});

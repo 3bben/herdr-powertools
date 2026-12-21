@@ -180,9 +180,12 @@ function freshest(rows, key, now) {
 // Agy can return only one window on a machine. Compare each window with
 // its own timestamp, including when merging a previous merged result.
 export function mergeAgy(previous, incoming, now, machine) {
-  const groups = { ...previous };
-  for (const [key, reading] of Object.entries(incoming)) {
-    if (!reading?.label) continue; // Ignore a pre-grouping snapshot.
+  // A pre-grouping snapshot is one reading with its windows at the top, not a map of groups.
+  // It is ignored on either side.
+  const single = x => !!x && ["week", "fiveHour", "weeks"].some(k => Object.hasOwn(x, k));
+  const groups = single(previous) ? {} : { ...previous };
+  for (const [key, reading] of Object.entries(single(incoming) ? {} : incoming ?? {})) {
+    if (!reading?.label) continue;
     const next = machine === undefined ? reading : { ...reading, weekMachine: machine, shortMachine: machine };
     const merged = mergeAgyGroup(groups[key], next, now);
     if (merged) Object.defineProperty(groups, key, { value: merged, enumerable: true });
