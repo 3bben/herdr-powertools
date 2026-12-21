@@ -244,6 +244,31 @@ test('a continuation counts the replies only it holds, also in its header millis
   assert.equal(scan(), 6);
 });
 
+// A fork, resume or continuation copies the session's folder (`copySessionArtifacts`), task files
+// included: a copied task keeps its header and its parentSession naming the original.
+test('a task copied with a fork counts its inherited replies once and its own under the fork', t => {
+  const home = homeOf(t), state = path.join(home, 'state'), start = now - 15 * 86400000;
+  const at = ms => ({ timestamp: date(ms) });
+  const root = put(home, 'root.jsonl', jl(header('main', at(start)), reply('00000001', start + 1000)));
+  const task = header('task', { ...at(start + 2000), forkTrigger: 'task', parentSession: root });
+  const inherited = reply('00000002', start + 3000);
+  put(home, 'root/task.jsonl', jl(task, inherited));
+  put(home, 'fork.jsonl', jl(header('fork', { ...at(start + 5000), parentSession: root }), reply('00000001', start + 1000),
+    reply('00000003', start + 6000)));
+  const copy = put(home, 'fork/task.jsonl', jl(task, inherited, reply('00000004', start + 7000)));
+  const scan = () => {
+    const doc = JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
+      '--no-devcontainers', '--no-rg', '--state', state], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }));
+    return [doc.rows.reduce((n, r) => n + r.n, 0), doc.rows.reduce((n, r) => n + r.cost, 0)];
+  };
+  assert.deepEqual(scan(), [4, 1]);
+  const doc = run(home);
+  assert.deepEqual(doc.top.map(s => [s.sessionId, s.n]).sort(), [['fork', 2], ['main', 2]]);
+  // Settled history keeps the copy's own reply, and never the inherited one twice.
+  fs.rmSync(copy);
+  assert.deepEqual(scan(), [4, 1]);
+});
+
 test('on Windows a parent path in other letter case still finds its parent', { skip: process.platform !== 'win32' }, t => {
   const home = homeOf(t);
   const root = put(home, 'root.jsonl', jl(header('main'), reply('00000001')));

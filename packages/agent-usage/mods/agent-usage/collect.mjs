@@ -757,9 +757,28 @@ function readOmp(home) {
     byId.get(k).push(f);
   }
   const lineKey = l => l[0] + '\0' + l[1] + '\0' + l[3];
+  // A task's file sits in the folder named after the session that ran it, below the project
+  // folder. A fork, resume or continuation copies that folder (`copySessionArtifacts`), so a
+  // copied task keeps its header, its lines and a parentSession naming the original. Its lines
+  // from before the new session's header are copies; only later ones are its own. So a file's
+  // cutoff is the later of its own header and the cutoff of the session whose folder holds it.
+  const byFile = new Map(found.map(([file, f]) => [key(file), f]));
+  const holder = file => path.relative(dir, file).split(path.sep).length > 2 ? key(path.dirname(file) + '.jsonl') : null;
+  const cuts = new Map();
+  const cutOf = file => {
+    const k = key(file);
+    if (cuts.has(k)) return cuts.get(k);
+    cuts.set(k, -Infinity); // a cycle cannot occur in folders, but stays finite if it did
+    const own = byFile.get(k)?.h.start ?? -Infinity;
+    const up = holder(file);
+    const cut = Math.max(own, up && byFile.has(up) ? cutOf(up) : -Infinity);
+    cuts.set(k, cut);
+    return cut;
+  };
   for (const [file, f] of found) {
     const h = f.h;
     const start = h.start ?? -Infinity;
+    const cut = cutOf(file);
     // Only a task's subagent belongs to its parent. A /fork or resumed copy also names
     // parentSession but is a session of its own; the start time drops its copied usage.
     // Older versions wrote no forkTrigger (the oldest not even a parent path), but kept a
@@ -769,7 +788,9 @@ function readOmp(home) {
     const named = h.parent ? path.resolve(path.dirname(file), h.parent) : null;
     const older = h.noTrigger && path.relative(dir, file).split(path.sep).length > 2;
     const sub = h.task || older;
-    const parent = older ? path.dirname(file) + '.jsonl' : sub ? named : null;
+    // A copied task's parentSession still names the original: the folder holding it wins.
+    const up = holder(file);
+    const parent = older || (sub && up && byFile.has(up)) ? path.dirname(file) + '.jsonl' : sub ? named : null;
     // A resumed or forked file starts with copies of the original's lines, stamped at or before
     // its own header. A file's own lines come later: an entry is stamped when its reply ends,
     // after a request the session started. The copies belong to the original, even after it is
@@ -782,7 +803,7 @@ function readOmp(home) {
     const held = prev ? new Set(prev.flatMap(p => p.lines.map(lineKey))) : null;
     const messages = [];
     for (const l of f.lines) {
-      if (l[1] <= start && (!held || held.has(lineKey(l)))) continue;
+      if (l[1] <= cut && (l[1] > start || !held || held.has(lineKey(l)))) continue;
       messages.push({ ts: l[2], model: l[3], in: l[4], out: l[5], cr: l[6], cw: l[7], cost: l[8], count: l[9] });
     }
     // Newer versions also keep the title in the header. A later title record replaces it.
