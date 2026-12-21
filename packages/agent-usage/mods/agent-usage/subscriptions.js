@@ -182,7 +182,8 @@ function freshest(rows, key, now) {
 export function mergeAgy(previous, incoming, now, machine) {
   // A pre-grouping snapshot is one reading with its windows at the top, not a map of groups.
   // It is ignored on either side.
-  const single = x => !!x && ["week", "fiveHour", "weeks"].some(k => Object.hasOwn(x, k));
+  // A group named "week" is still a group: it has a label, a legacy window does not.
+  const single = x => !!x && ["week", "fiveHour", "weeks"].some(k => Object.hasOwn(x, k) && !x[k]?.label);
   const groups = single(previous) ? {} : { ...previous };
   for (const [key, reading] of Object.entries(single(incoming) ? {} : incoming ?? {})) {
     if (!reading?.label) continue;

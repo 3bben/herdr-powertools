@@ -1085,4 +1085,8 @@ test("a pre-grouping Agy snapshot never becomes a group, as the old or the new r
   const gemini = { gemini: { label: "Agy Gemini", at: now, week: { pct: 5, resets: now + 9e8 }, fiveHour: null } };
   assert.deepEqual(Object.keys(subscriptions.mergeAgy({}, old, now)), []);
   assert.deepEqual(Object.keys(subscriptions.mergeAgy(old, gemini, now)), ["gemini"]);
+  // A group that Agy happens to name like a legacy window is still a group.
+  const week = { week: { ...gemini.gemini, label: "Agy week" } };
+  assert.deepEqual(Object.keys(subscriptions.mergeAgy(gemini, week, now)).sort(), ["gemini", "week"]);
+  assert.deepEqual(Object.keys(subscriptions.mergeAgy(week, gemini, now)).sort(), ["gemini", "week"]);
 });
