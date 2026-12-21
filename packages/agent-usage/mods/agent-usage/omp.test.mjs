@@ -264,6 +264,11 @@ test('a task copied with a fork counts its inherited replies once and its own un
   assert.deepEqual(scan(), [4, 1]);
   const doc = run(home);
   assert.deepEqual(doc.top.map(s => [s.sessionId, s.n]).sort(), [['fork', 2], ['main', 2]]);
+  // With the fork's own file gone, its task folder still names the session it belongs to.
+  const forkText = fs.readFileSync(path.join(path.dirname(copy), '..', 'fork.jsonl'), 'utf8');
+  fs.rmSync(path.join(path.dirname(copy), '..', 'fork.jsonl'));
+  assert.deepEqual(run(home).top.map(s => [s.n, s.tok]).sort(), [[1, 40], [2, 80]]);
+  fs.writeFileSync(path.join(path.dirname(copy), '..', 'fork.jsonl'), forkText);
   // Settled history keeps the copy's own reply, and never the inherited one twice.
   fs.rmSync(copy);
   assert.deepEqual(scan(), [4, 1]);

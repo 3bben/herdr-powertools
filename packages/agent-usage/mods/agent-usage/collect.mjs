@@ -775,6 +775,21 @@ function readOmp(home) {
     cuts.set(k, cut);
     return cut;
   };
+  // A copied task whose holding session is gone has lost that cutoff. Its twins (same header
+  // id and time) hold the inherited lines: those count in a twin whose holder is there, else in
+  // the first twin by path.
+  const twins = new Map();
+  for (const [file, f] of found) {
+    const k = f.h.id + '\0' + f.h.start;
+    if (!twins.has(k)) twins.set(k, []);
+    twins.get(k).push(file);
+  }
+  const lost = file => { const up = holder(file); return !!up && !byFile.has(up); };
+  const twinHeld = file => {
+    const f = byFile.get(key(file));
+    const other = twins.get(f.h.id + '\0' + f.h.start).filter(o => o !== file && (!lost(o) || o < file));
+    return other.length ? new Set(other.flatMap(o => byFile.get(key(o)).lines.map(l => l[0] + '\0' + l[1] + '\0' + l[3]))) : null;
+  };
   for (const [file, f] of found) {
     const h = f.h;
     const start = h.start ?? -Infinity;
@@ -790,7 +805,7 @@ function readOmp(home) {
     const sub = h.task || older;
     // A copied task's parentSession still names the original: the folder holding it wins.
     const up = holder(file);
-    const parent = older || (sub && up && byFile.has(up)) ? path.dirname(file) + '.jsonl' : sub ? named : null;
+    const parent = older || (sub && up) ? path.dirname(file) + '.jsonl' : sub ? named : null;
     // A resumed or forked file starts with copies of the original's lines, stamped at or before
     // its own header. A file's own lines come later: an entry is stamped when its reply ends,
     // after a request the session started. The copies belong to the original, even after it is
@@ -801,9 +816,11 @@ function readOmp(home) {
     // model: ids are short and collide). With that session gone, the line is a copy as above.
     const prev = h.cont ? byId.get(key(path.dirname(file)) + '\0' + h.cont) : null;
     const held = prev ? new Set(prev.flatMap(p => p.lines.map(lineKey))) : null;
+    const copied = sub && lost(file) ? twinHeld(file) : null;
     const messages = [];
     for (const l of f.lines) {
       if (l[1] <= cut && (l[1] > start || !held || held.has(lineKey(l)))) continue;
+      if (copied?.has(lineKey(l))) continue;
       messages.push({ ts: l[2], model: l[3], in: l[4], out: l[5], cr: l[6], cw: l[7], cost: l[8], count: l[9] });
     }
     // Newer versions also keep the title in the header. A later title record replaces it.
